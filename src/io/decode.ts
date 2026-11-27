@@ -3,6 +3,7 @@ import { readOrientation, swapsAxes, type Orientation } from './exif'
 import { readShotInfo } from './exif-tags'
 import type { ImageMeta, RawDevelopState } from '../editor/edit-stack/types'
 import { uprightSize } from '../editor/gpu/transform'
+import { applyOrientationTransform } from './orient'
 
 export interface DecodedImage {
   bitmap: ImageBitmap
@@ -167,25 +168,6 @@ export async function makeThumbnail(
   return new Promise((resolve) =>
     (canvas as HTMLCanvasElement).toBlob(resolve, 'image/webp', 0.8),
   )
-}
-
-/** Set up a 2D context so that drawing at the origin lands upright. */
-function applyOrientationTransform(
-  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  orientation: Orientation,
-  w: number,
-  h: number,
-) {
-  switch (orientation) {
-    case 2: ctx.transform(-1, 0, 0, 1, w, 0); break
-    case 3: ctx.transform(-1, 0, 0, -1, w, h); break
-    case 4: ctx.transform(1, 0, 0, -1, 0, h); break
-    case 5: ctx.transform(0, 1, 1, 0, 0, 0); break
-    case 6: ctx.transform(0, 1, -1, 0, w, 0); break
-    case 7: ctx.transform(0, -1, -1, 0, w, h); break
-    case 8: ctx.transform(0, -1, 1, 0, 0, h); break
-    default: break
-  }
 }
 
 /**
