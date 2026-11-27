@@ -12,6 +12,7 @@ import { LoadingOverlay } from './LoadingOverlay'
 import { ExportDialog } from './ExportDialog'
 import { AboutDialog } from './AboutDialog'
 import { SyncDialog } from './SyncDialog'
+import { StackDialog } from './StackDialog'
 import { ExifDialog } from './ExifDialog'
 import { ResetDialog } from './ResetDialog'
 import { BatchBar } from './BatchBar'
@@ -151,6 +152,7 @@ export function App() {
       <ExportDialog />
       <AboutDialog />
       <SyncDialog />
+      <StackDialog />
       <ExifDialog />
       <ResetDialog />
       <BatchBar />

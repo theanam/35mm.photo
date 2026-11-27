@@ -280,6 +280,8 @@ interface EditorState {
   tourOpen: boolean
   batch: BatchState
   syncOpen: boolean
+  /** The stack dialog: merge the selected frames into one new photo. */
+  stackOpen: boolean
   exifOpen: boolean
   /** Confirmation for "reset everything", which throws away the whole stack. */
   resetOpen: boolean
@@ -432,6 +434,7 @@ interface EditorState {
   setAboutOpen: (open: boolean) => void
   setTourOpen: (open: boolean) => void
   setSyncOpen: (open: boolean) => void
+  setStackOpen: (open: boolean) => void
   setExifOpen: (open: boolean) => void
   setResetOpen: (open: boolean) => void
   setExportSettings: (patch: Partial<ExportSettings>) => void
@@ -537,6 +540,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   aboutOpen: false,
   tourOpen: !tourSeen(),
   syncOpen: false,
+  stackOpen: false,
   exifOpen: false,
   resetOpen: false,
   batch: { ...IDLE_BATCH },
@@ -1947,6 +1951,9 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   setSyncOpen(open) {
     set({ syncOpen: open })
+  },
+  setStackOpen(open) {
+    set({ stackOpen: open })
   },
 
   setExifOpen(open) {

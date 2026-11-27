@@ -160,6 +160,9 @@ are in [public/models/README.md](public/models/README.md).
   without losing it
 - **Batch editing** — open a folder, sync settings by group across a selection,
   export the lot into one folder
+- **Stacking** — select the frames of a bracket and merge them into one new
+  photo: exposure, focus, average, median or lighten — see
+  [Stacking a bracket](#stacking-a-bracket)
 - **Auto look** — every photo is looked at as it opens, on this device: its
   statistics, the subject detector and a small scene classifier shape a look
   built for it, named and offered at the top of the Looks panel, with what it
@@ -194,6 +197,34 @@ small picture is offered. It is the last stage of the stack, run on the cropped 
 small crop of a large photo can be upscaled too; the Upscale panel sets it,
 the stack shows it, ⌘Z undoes it. The model is fetched the first time, like
 the subject detector.
+
+<a id="stacking-a-bracket"></a>
+
+### Stacking a bracket
+
+Select two or more photos in the filmstrip (`⌘`/`ctrl`-click, or `⇧`-click for
+a run), open the selection's `⋯` menu and choose **Stack photos…**. The result
+is a new photo beside the originals — a lossless PNG carrying the first
+frame's camera and lens — which is then graded, cropped and exported like any
+other. Export it or save a project to keep it.
+
+| | Shot as | What it does |
+| --- | --- | --- |
+| **Exposure** | an exposure bracket | Exposure fusion (Mertens et al.): each part of the scene comes from the frame that exposed it best, blended through a Laplacian pyramid so no seam shows. No tone mapping step, so no halos to tune away |
+| **Focus** | a focus bracket | Each part comes from the frame where it is sharpest — the sum-modified Laplacian picks, the same pyramid blends |
+| **Average** | a burst | The mean: noise falls by the square root of the frame count, and water or cloud smooths as a long exposure would |
+| **Median** | a burst with things passing through | What most frames agree on, so passers-by and cars are gone |
+| **Lighten** | a sequence from a tripod | The brightest each pixel ever was: star trails, light trails, fireworks |
+
+Frames are **aligned first** unless told otherwise — shift, rotation and scale,
+which covers a bracket shot from the hand and the change of framing as a lens
+refocuses — and the result is trimmed to what every frame covers. Exposure
+brackets are registered on rank rather than brightness, so two frames four
+stops apart still line up; a focus bracket is registered frame to frame. Raw
+files are developed with the settings they open with. It all runs in a worker
+that reads the frames a strip at a time: five 24 MP frames fuse in about seven
+seconds on a laptop, and a stack can hold about 320 MP in all — thirteen 24 MP
+frames.
 
 HEIC is the iPhone's default and the one format most browsers cannot open, so
 35mm carries its own decoder — [libheif](https://github.com/strukturag/libheif)
@@ -257,6 +288,7 @@ src/
     edit-stack/ edit state, history, sync, the applied-edits summary
   retouch/      the heal, the fill worker, and the geometry that pins strokes
   subject/      the subject detector and its edge refinement
+  stack/        bracket alignment, exposure and focus fusion, and the worker that runs them
   lens/         Lensfun matching and correction
   raw/          LibRaw development
   io/           file pickers, decoding, export, sidecars, EXIF

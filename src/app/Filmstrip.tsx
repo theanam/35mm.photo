@@ -40,6 +40,7 @@ export function Filmstrip() {
   const clearSelection = useEditor((s) => s.clearSelection)
   const setSelection = useEditor((s) => s.setSelection)
   const setSyncOpen = useEditor((s) => s.setSyncOpen)
+  const setStackOpen = useEditor((s) => s.setStackOpen)
   const batch = useEditor((s) => s.batch)
   const removeFrames = useEditor((s) => s.removeFrames)
   const [filter, setFilter] = useState<Filter>('all')
@@ -230,6 +231,20 @@ export function Filmstrip() {
                   }}
                 >
                   Sync settings…
+                </button>
+                {/* One photo is not a stack; the item stays so the menu does
+                    not change shape as the selection grows. */}
+                <button
+                  className="menu__item"
+                  role="menuitem"
+                  disabled={selection.length < 2}
+                  title={selection.length < 2 ? 'Select two or more photos to stack' : undefined}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setStackOpen(true)
+                  }}
+                >
+                  Stack photos…
                 </button>
                 <button
                   className="menu__item"
