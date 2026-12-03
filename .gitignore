@@ -9,3 +9,6 @@ testing/
 # Working spec, not part of the published source.
 photo-editor-spec.md
 
+
+# The AI denoise prototype's weights: fetched by scripts/fetch-denoise-model.sh.
+public/models/nafnet-w32-hiso-fp16.onnx

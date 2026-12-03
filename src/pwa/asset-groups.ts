@@ -55,7 +55,10 @@ export interface AssetGroups {
  * detector's pattern would otherwise claim by the `ort-wasm` prefix, so this
  * is checked first. The weights are named for the model.
  */
-const UPSCALE = /(^|\/)upscale-worker-|\.(asyncify|jspi|jsep)-|(^|\/)realesr[^/]*\.onnx$/
+// PROTOTYPE: the denoiser rides in this group — it uses the same WebGPU
+// runtime — so its 59 MB of weights cannot be taken for the detector's.
+const UPSCALE =
+  /(^|\/)(upscale|denoise)-worker-|\.(asyncify|jspi|jsep)-|(^|\/)(realesr|nafnet)[^/]*\.onnx$/
 
 /**
  * The salient object detector. Its ONNX Runtime is compiled into the worker
