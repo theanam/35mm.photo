@@ -95,7 +95,10 @@ export function StackDialog() {
 
       // Loaded on demand, with its worker: nobody who never stacks pays for it.
       const { stackFiles } = await import('../stack/stack')
-      const result = await stackFiles(inputs, { mode, align }, setProgress, controller.signal)
+      // Read when the run starts, not when the dialog opened: an earlier stack
+      // of these same frames may have landed in the strip since.
+      const taken = useEditor.getState().frames.map((f) => f.meta.name)
+      const result = await stackFiles(inputs, { mode, align, taken }, setProgress, controller.signal)
 
       setOpen(false)
       clearSelection()

@@ -301,6 +301,19 @@ describe('modes', () => {
     expect(stackName('scan', 'median')).toBe('scan-median.png')
   })
 
+  it('numbers a result whose name is already in the filmstrip', () => {
+    const strip = ['IMG_0412.CR3', 'IMG_0412.JPG', 'IMG_0412-hdr.png']
+    expect(stackName('IMG_0412.JPG', 'exposure', strip)).toBe('IMG_0412-hdr-2.png')
+    expect(stackName('IMG_0412.JPG', 'exposure', [...strip, 'IMG_0412-hdr-2.png'])).toBe('IMG_0412-hdr-3.png')
+    // Another mode's result, or another photo's, is not in the way.
+    expect(stackName('IMG_0412.JPG', 'focus', strip)).toBe('IMG_0412-focus.png')
+    expect(stackName('IMG_0413.JPG', 'exposure', strip)).toBe('IMG_0413-hdr.png')
+  })
+
+  it('compares names without case, as a file system would', () => {
+    expect(stackName('P1080490.RW2', 'mean', ['p1080490-AVERAGE.PNG'])).toBe('P1080490-average-2.png')
+  })
+
   it('refuses a stack that would not fit', () => {
     expect(stackLimit(1, 6000, 4000)).toMatch(/at least two/)
     expect(stackLimit(5, 6000, 4000)).toBeNull()

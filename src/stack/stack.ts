@@ -20,6 +20,8 @@ export interface StackInput {
 export interface StackOptions {
   mode: StackMode
   align: boolean
+  /** Names the result must not share: the photos already in the filmstrip. */
+  taken?: string[]
 }
 
 export interface StackProgress {
@@ -133,7 +135,7 @@ export async function stackFiles(
       width: reply.width,
       height: reply.height,
     })
-    const file = new File([tagged], stackName(inputs[0].file.name, options.mode), {
+    const file = new File([tagged], stackName(inputs[0].file.name, options.mode, options.taken), {
       type: 'image/png',
       lastModified: Date.now(),
     })

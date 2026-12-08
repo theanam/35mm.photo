@@ -65,11 +65,24 @@ export function stackModeInfo(mode: StackMode): StackModeInfo {
   return STACK_MODES.find((m) => m.id === mode) ?? STACK_MODES[0]
 }
 
-/** `IMG_0412.CR3` stacked for exposure is `IMG_0412-hdr.png`. */
-export function stackName(firstName: string, mode: StackMode): string {
+/**
+ * `IMG_0412.CR3` stacked for exposure is `IMG_0412-hdr.png`.
+ *
+ * `taken` is the names already in the filmstrip. A bracket shot as raw and
+ * JPEG, or stacked twice in one mode, would otherwise make two photos with
+ * one name, and the second export would land on the first: the later one is
+ * numbered instead, `IMG_0412-hdr-2.png`. Names are compared without case,
+ * as the file systems they are headed for compare them.
+ */
+export function stackName(firstName: string, mode: StackMode, taken: Iterable<string> = []): string {
   const dot = firstName.lastIndexOf('.')
   const stem = dot > 0 ? firstName.slice(0, dot) : firstName
-  return `${stem}-${stackModeInfo(mode).suffix}.png`
+  const base = `${stem}-${stackModeInfo(mode).suffix}`
+  const used = new Set<string>()
+  for (const name of taken) used.add(name.toLowerCase())
+  let name = `${base}.png`
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}-${n}.png`
+  return name
 }
 
 /**
