@@ -70,6 +70,7 @@ function precache(): Plugin {
         'models/u2netp.onnx',
         'models/migan.onnx',
         'models/realesr-general-x4v3.onnx',
+        'models/nafnet-w32-hiso-fp16.onnx',
         // The lens index, so a photo matches offline; shards are cached as used.
         'lensdb/index.json',
       ]

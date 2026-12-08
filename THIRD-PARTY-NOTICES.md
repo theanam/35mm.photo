@@ -26,6 +26,7 @@ dependencies — is not covered here. None of it is shipped to the browser.
 | [U²-Netp](https://github.com/xuebinqin/U-2-Net) weights (`public/models/u2netp.onnx`) | — | **Apache-2.0** | xuebinqin/U-2-Net |
 | [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN) weights (`public/models/migan.onnx`) | Places2 512 | MIT | Picsart-AI-Research/MI-GAN |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) general x4 v3 weights (`public/models/realesr-general-x4v3.onnx`) | v0.2.5.0 | BSD-3-Clause | xinntao/Real-ESRGAN |
+| [NAFNet](https://github.com/megvii-research/NAFNet) width 32 weights, fine-tuned (`public/models/nafnet-w32-hiso-fp16.onnx`) | AVGVSTVS96/denoise `20bcbdcb` | MIT | megvii-research/NAFNet, AVGVSTVS96/denoise |
 | [MobileNetV2](https://github.com/onnx/models) ImageNet weights, int8 (`public/models/mobilenetv2-12-int8.onnx`) | Model Zoo `mobilenetv2-12-int8` | Apache-2.0 | onnx/models |
 | [Lensfun](https://lensfun.github.io/) lens database, as JSON (`public/lensdb/`) | see `public/lensdb/ATTRIBUTION.md` | **CC BY-SA 3.0** (data, not code) | lensfun/lensfun |
 
@@ -124,6 +125,44 @@ reproduced below; nothing here is endorsed by anyone.
 > CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 > ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 > POSSIBILITY OF SUCH DAMAGE.
+
+### The denoising model
+
+`public/models/nafnet-w32-hiso-fp16.onnx` is NAFNet at width 32, from Chen et
+al., *Simple Baselines for Image Restoration* (ECCV 2022), released by its
+authors with its SIDD-trained weights under the **MIT** licence. The weights
+used here are a fine-tune of those, for high-ISO camera noise, published as
+fp16 ONNX in [AVGVSTVS96/denoise](https://github.com/AVGVSTVS96/denoise),
+a repository that is itself **MIT** (Copyright (c) 2026 Bassim Shahidy) and
+carries the weights in it (SHA-256
+`20bcbdcbbd70cc8ca754f58861dfadc0eb8d32cfd7b45db1ecb2a6578401e720`). Its
+author reports fine-tuning on NIND (Brummer & De Vleeschouwer) and SIDD, and
+exporting with the model tools of [Hush](https://github.com/ms0242808/Hush)
+(Apache-2.0). The file is used unaltered.
+
+MIT asks that the copyright notice and the permission notice travel with the
+work:
+
+> Copyright (c) 2022 megvii-model
+>
+> Copyright (c) 2026 Bassim Shahidy
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions: The above copyright
+> notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ### The scene classifier
 

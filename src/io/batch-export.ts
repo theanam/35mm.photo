@@ -3,6 +3,7 @@ import type { EditState, ImageMeta } from '../editor/edit-stack/types'
 import { developSource } from './develop'
 import { prepareUpscale, type PreparedUpscale } from '../upscale/inline'
 import { denoiseForExport, denoiseFrameKey } from '../denoise/inline'
+import { describeStage } from '../denoise/tiles'
 import { exportFilename, renderToBlob, type ExportSettings, exportLayoutFor } from './export'
 import type { OpenedFile } from './file-system'
 
@@ -158,8 +159,8 @@ export async function runBatchExport(request: BatchRequest): Promise<BatchResult
           // the cleaned picture.
           if (item.edits.aiDenoise > 0) {
             onProgress({ frameId: item.frameId, status: 'working', stage: 'Denoising' })
-            const clean = await denoiseForExport(bitmap, item.edits, (fraction) =>
-              onProgress({ frameId: item.frameId, status: 'working', stage: `Denoising ${Math.round(fraction * 100)}%` }),
+            const clean = await denoiseForExport(bitmap, item.edits, (stage, fraction) =>
+              onProgress({ frameId: item.frameId, status: 'working', stage: describeStage(stage, fraction).replace(/…$/, '') }),
             )
             bitmap.close()
             bitmap = clean

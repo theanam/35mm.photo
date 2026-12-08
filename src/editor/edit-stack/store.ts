@@ -50,7 +50,8 @@ import { DEFAULT_BRUSH_SIZE } from '../../retouch/brush'
 import { MAX_PREVIEW_EDGE, decodeFile, makeThumbnail, previewBitmap } from '../../io/decode'
 import { developFor, developFullSource } from '../../io/develop'
 import { prepareUpscale, upscaleSignature, type UpscaledView } from '../../upscale/inline'
-import { denoiseBitmap } from '../../denoise/denoise'
+import { DenoiseCancelled, denoiseBitmap, type DenoiseStage } from '../../denoise/denoise'
+import { STAGE_LABELS as DENOISE_LABELS } from '../../denoise/tiles'
 import { denoiseFrameKey, denoisedSource, type Borrowed, type DenoisedView } from '../../denoise/inline'
 import type { DecodeStage } from '../../io/decode'
 import { extensionOf, isRawFile } from '../../io/formats'
@@ -185,6 +186,13 @@ interface EditorState {
   loadingLabel: string
   /** 0..1 while a stage can count its work — only the upscaler can — else null. */
   loadingProgress: number | null
+  /**
+   * The denoising model at work on a photo, and how far along: what the
+   * Detail panel shows beside its own control, where the wait was asked for.
+   */
+  denoiseRun: { frameId: string; stage: DenoiseStage; fraction: number | null } | null
+  /** Why the last run on a photo came to nothing, until it is tried again. */
+  denoiseError: { frameId: string; message: string } | null
   /**
    * Edits of the photo just opened that are still being made good: heals
    * computing in their worker, subject maps being restored and re-cut. The
@@ -527,6 +535,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   loading: false,
   loadingLabel: '',
   loadingProgress: null,
+  denoiseRun: null,
+  denoiseError: null,
   restoring: null,
   loadingName: '',
   splitCompare: false,
@@ -1423,8 +1433,12 @@ export const useEditor = create<EditorState>((set, get) => ({
     // One run per picture: the open, the slider and the export can all ask.
     if (denoiseJob?.frameId === photo.frameId) return denoiseJob.promise
 
-    const mine = (label: string) => label === DENOISE_LABELS.loading || label === DENOISE_LABELS.denoising
-    const job: NonNullable<typeof denoiseJob> = { frameId: photo.frameId, promise: Promise.resolve(null) }
+    const mine = (label: string) => (Object.values(DENOISE_LABELS) as string[]).includes(label)
+    const job: NonNullable<typeof denoiseJob> = {
+      frameId: photo.frameId,
+      promise: Promise.resolve(null),
+      abort: new AbortController(),
+    }
     job.promise = (async (): Promise<DenoisedView | null> => {
       try {
         // From the full-resolution pixels, as the upscale is: noise is a
@@ -1432,13 +1446,24 @@ export const useEditor = create<EditorState>((set, get) => ({
         const native = await get().ensureFullSource()
         if (!native || get().photo?.frameId !== photo.frameId) return null
 
-        set({ loading: true, loadingLabel: DENOISE_LABELS.loading, loadingProgress: null, loadingName: photo.meta.name })
-        // A copy: the worker consumes what it is sent, and the editor needs its own.
-        const { bitmap: clean, timing } = await denoiseBitmap(await createImageBitmap(native), (stage, fraction) => {
-          if (get().photo?.frameId !== photo.frameId || !mine(get().loadingLabel)) return
-          set({ loadingLabel: DENOISE_LABELS[stage], loadingProgress: stage === 'denoising' ? fraction : null })
+        // Warm, the first thing the worker says is the first tile; cold, it
+        // says it is downloading. Either way the wait starts as this.
+        set({
+          loading: true,
+          loadingLabel: DENOISE_LABELS.denoising,
+          loadingProgress: null,
+          loadingName: photo.meta.name,
+          denoiseRun: { frameId: photo.frameId, stage: 'denoising', fraction: null },
+          denoiseError: null,
         })
-        console.info('[35mm] AI denoise', timing)
+        // A copy: the worker consumes what it is sent, and the editor needs its own.
+        const { bitmap: clean } = await denoiseBitmap(await createImageBitmap(native), (stage, fraction) => {
+          if (get().photo?.frameId !== photo.frameId) return
+          set({ denoiseRun: { frameId: photo.frameId, stage, fraction } })
+          // The card over the viewport is shared: an open or an upscale that
+          // has since taken it keeps it.
+          if (mine(get().loadingLabel)) set({ loadingLabel: DENOISE_LABELS[stage], loadingProgress: fraction })
+        }, job.abort.signal)
 
         const preview = await previewBitmap(clean)
         const current = get().photo
@@ -1454,15 +1479,26 @@ export const useEditor = create<EditorState>((set, get) => ({
         set({ photo: { ...current, denoised: view }, histogram: null })
         return view
       } catch (err) {
-        if (get().photo?.frameId === photo.frameId) {
+        // Called off because its photo was closed or developed again: there
+        // is nobody to tell, and whatever replaced it is already under way.
+        if (!(err instanceof DenoiseCancelled) && get().photo?.frameId === photo.frameId) {
+          const message = err instanceof Error ? err.message : 'The photo could not be denoised.'
           denoiseFailure = { frameId: photo.frameId, strength: get().edits.aiDenoise }
-          get().toast(err instanceof Error ? `Could not denoise — ${err.message}` : 'Could not denoise', 'error')
+          set({ denoiseError: { frameId: photo.frameId, message } })
+          get().toast(`Could not denoise — ${message}`, 'error')
         }
         return null
       } finally {
+        // A run that was disowned may have been replaced by another on the
+        // same photo — the raw developed again mid-run — and the wait now on
+        // screen is that one's, not this one's to clear.
+        const replaced = denoiseJob !== null && denoiseJob !== job
         if (denoiseJob === job) denoiseJob = null
-        if (mine(get().loadingLabel)) {
-          set({ loading: false, loadingLabel: '', loadingProgress: null, loadingName: '' })
+        if (!replaced) {
+          if (get().denoiseRun?.frameId === photo.frameId) set({ denoiseRun: null })
+          if (mine(get().loadingLabel)) {
+            set({ loading: false, loadingLabel: '', loadingProgress: null, loadingName: '' })
+          }
         }
       }
     })()
@@ -2205,9 +2241,8 @@ export function useRenderEdits(): EditState {
 
 let upscaleGeneration = 0
 
-const DENOISE_LABELS = { loading: 'Loading the denoiser', denoising: 'Denoising' } as const
 /** The model run in flight, so a second request for the same picture joins it. */
-let denoiseJob: { frameId: string; promise: Promise<DenoisedView | null> } | null = null
+let denoiseJob: { frameId: string; promise: Promise<DenoisedView | null>; abort: AbortController } | null = null
 let denoiseTimer: ReturnType<typeof setTimeout> | null = null
 /**
  * The last run that failed, so the next unrelated edit does not try it again
@@ -2217,7 +2252,11 @@ let denoiseFailure: { frameId: string; strength: number } | null = null
 
 /** Let the view's bitmaps go, and disown any run still making one from these pixels. */
 function dropDenoised(photo: OpenPhoto): void {
-  if (denoiseJob?.frameId === photo.frameId) denoiseJob = null
+  if (denoiseJob?.frameId === photo.frameId) {
+    // And stop it: the pixels it is working through are no longer the photo's.
+    denoiseJob.abort.abort()
+    denoiseJob = null
+  }
   const view = photo.denoised
   if (!view) return
   view.clean.close()
