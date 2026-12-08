@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import {
   constrain,
+  hueLabel,
   nudge,
   rimPoint,
   wheelBackground,
@@ -101,6 +102,11 @@ export function ColorWheel({ label, value, onChange, onReset }: Props) {
         className="wheel__rim"
         style={{ ...at(rim, 0.9), background: wheelColor({ hue: value.hue, sat: 100 }) }}
         data-idle={value.sat === 0 || undefined}
+        // The angle, beside the marker while it is hovered or dragged. It
+        // opens towards the wheel, so a marker at the panel's edge is not
+        // answered by a label cut off by it.
+        data-hue={hueLabel(value.hue)}
+        data-side={rim.x < 0 ? 'left' : 'right'}
         aria-hidden
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)

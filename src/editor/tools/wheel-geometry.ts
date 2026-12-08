@@ -89,6 +89,11 @@ export function wheelBackground(): string {
   return `radial-gradient(circle closest-side, rgb(128 128 128) 0%, rgb(128 128 128 / 0) 88%), conic-gradient(${stops.join(', ')})`
 }
 
+/** The angle the rim marker is at, as it is shown beside it: "Hue 221°". */
+export function hueLabel(hue: number): string {
+  return `Hue ${((Math.round(hue) % 360) + 360) % 360}°`
+}
+
 /** The colour a value names, for its marker. */
 export function wheelColor({ hue, sat }: WheelValue): string {
   return `hsl(${hue} ${Math.round(35 + sat * 0.55)}% 52%)`

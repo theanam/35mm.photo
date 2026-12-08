@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultEdits } from '../edit-stack/defaults'
-import { constrain, nudge, rimPoint, wheelBackground, wheelPoint, wheelValue, withoutGradeZone, zoneTouched } from './wheel-geometry'
+import { constrain, hueLabel, nudge, rimPoint, wheelBackground, wheelPoint, wheelValue, withoutGradeZone, zoneTouched } from './wheel-geometry'
 
 const near = (a: number, b: number) => expect(a).toBeCloseTo(b, 6)
 
@@ -120,5 +120,19 @@ describe('looking at the photo without one zone', () => {
   it('is the same edits when there is nothing to take out', () => {
     expect(withoutGradeZone(edits, null)).toBe(edits)
     expect(withoutGradeZone(edits, 'midtones')).toBe(edits)
+  })
+})
+
+describe('the angle shown beside the rim marker', () => {
+  it('reads the hue in whole degrees', () => {
+    expect(hueLabel(221)).toBe('Hue 221°')
+    expect(hueLabel(0)).toBe('Hue 0°')
+    expect(hueLabel(30.6)).toBe('Hue 31°')
+  })
+
+  it('never reads 360, or a negative angle', () => {
+    expect(hueLabel(360)).toBe('Hue 0°')
+    expect(hueLabel(359.7)).toBe('Hue 0°')
+    expect(hueLabel(-10)).toBe('Hue 350°')
   })
 })

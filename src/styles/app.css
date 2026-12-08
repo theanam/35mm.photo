@@ -2125,6 +2125,31 @@
   touch-action: none;
 }
 .wheel__rim[data-idle] { opacity: 0.45; }
+/* The hue's angle, shown at once on hover and for as long as the marker is
+   being dragged: a native tooltip waits a second and goes when the pointer
+   moves, which is exactly when the number is wanted. */
+.wheel__rim::after {
+  content: attr(data-hue);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  padding: 2px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg-app);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.wheel__rim[data-side='left']::after { left: -4px; }
+.wheel__rim[data-side='right']::after { right: -4px; }
+.wheel__rim:hover::after,
+.wheel__rim:active::after { opacity: 1; }
+.wheel__rim[data-idle]:hover { opacity: 1; }
 
 .grade-lum { display: flex; align-items: center; gap: 6px; }
 .grade-lum input[type='range'] {
