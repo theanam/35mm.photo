@@ -98,6 +98,8 @@ export function regionFor(
 export function upscaleSignature(edits: EditState): string {
   return JSON.stringify({
     u: edits.upscale,
+    // The model is handed the denoised picture, so a new mix is a new view.
+    d: edits.aiDenoise,
     c: edits.crop,
     p: edits.perspective,
     l: edits.lens,

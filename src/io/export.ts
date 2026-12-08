@@ -12,6 +12,7 @@ import { ensureSubjectMaps } from '../subject/detect'
 import { retouchPatches } from '../retouch/retouch'
 import { blurCoverage } from '../retouch/coverage'
 import { fillEnabled } from '../retouch/preference'
+import { denoiseFrameKey } from '../denoise/inline'
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp'
 
@@ -272,7 +273,9 @@ export async function renderToBlob(
         source,
         meta.orientation,
         strokes,
-        request.frameId ?? meta.name,
+        // `source` is the denoised picture when there is a denoise, and a heal
+        // cached from the noisy one must not be laid over it.
+        denoiseFrameKey(request.frameId ?? meta.name, edits),
         fillEnabled(),
       )
       renderer.setRetouch(healed.patches, healed.key)

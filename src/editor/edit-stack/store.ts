@@ -50,6 +50,8 @@ import { DEFAULT_BRUSH_SIZE } from '../../retouch/brush'
 import { MAX_PREVIEW_EDGE, decodeFile, makeThumbnail, previewBitmap } from '../../io/decode'
 import { developFor, developFullSource } from '../../io/develop'
 import { prepareUpscale, upscaleSignature, type UpscaledView } from '../../upscale/inline'
+import { denoiseBitmap } from '../../denoise/denoise'
+import { denoiseFrameKey, denoisedSource, type Borrowed, type DenoisedView } from '../../denoise/inline'
 import type { DecodeStage } from '../../io/decode'
 import { extensionOf, isRawFile } from '../../io/formats'
 import type { OpenedFile } from '../../io/file-system'
@@ -120,6 +122,13 @@ export interface OpenPhoto {
    * upscale is off.
    */
   upscaled?: UpscaledView | null
+  /**
+   * The picture through the denoising model — see `denoise/inline.ts`. Kept
+   * for as long as these pixels are, whatever the slider says, so undoing the
+   * denoise and bringing it back does not run the model twice. Null until
+   * built.
+   */
+  denoised?: DenoisedView | null
   /** The file itself, for readers that want the bytes rather than the pixels. */
   file: File
   handle?: FileSystemFileHandle
@@ -371,6 +380,19 @@ interface EditorState {
    * when there is none or the photo changed underneath.
    */
   refreshUpscale: () => Promise<UpscaledView | null>
+  /**
+   * Run the denoising model over the open photo if the edits ask for it and
+   * it has not been run. Returns the view, or null when the denoise is off,
+   * the model could not run, or the photo changed underneath.
+   */
+  refreshDenoise: () => Promise<DenoisedView | null>
+  /**
+   * The full-resolution pixels every stage after the denoise reads: the
+   * picture, or its mix with the model's. Null when they could not be made —
+   * a denoise that is asked for and cannot run is not quietly left out.
+   * `release` it when done.
+   */
+  borrowSource: (edits?: EditState) => Promise<Borrowed | null>
   /** One part of the restore has landed for the photo with this key. */
   settleRestore: (part: 'retouch' | 'subjects', key: string) => void
   addMask: (kind: MaskKind) => void
@@ -703,6 +725,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         previous.source.close()
         if (previous.preview !== previous.source) previous.preview.close()
         dropUpscaled(previous)
+        dropDenoised(previous)
       }
 
       set({
@@ -714,6 +737,7 @@ export const useEditor = create<EditorState>((set, get) => ({
           preview,
           sourceIsPreview,
           upscaled: null,
+          denoised: null,
           file: opened.file,
           handle: opened.handle,
         },
@@ -759,6 +783,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       void get().resolveLensProfile()
       void get().analyseOpenPhoto()
       // A photo saved with an upscale opens upscaled, with the bar to show for it.
+      // Likewise a denoise; the upscale waits for it, since it reads the result.
+      if (edits.aiDenoise > 0) void get().refreshDenoise()
       if (edits.upscale > 1) void get().refreshUpscale()
       // A restore that never reports back must not leave the card up for good.
       if (get().restoring?.key === id) {
@@ -1054,6 +1080,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       photo.source.close()
       if (photo.preview !== photo.source) photo.preview.close()
       dropUpscaled(photo)
+      dropDenoised(photo)
     }
     set({
       photo: null,
@@ -1204,6 +1231,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })
     maybeRedevelop(before, get, set)
     maybeReresolveLens(edits, get)
+    maybeRedenoise(get)
     maybeReupscale(get)
     scheduleAutosave(get, set)
   },
@@ -1345,12 +1373,19 @@ export const useEditor = create<EditorState>((set, get) => ({
     // Always from the full-resolution pixels: a photo restored from the
     // develop cache holds a preview, and a model run on that would invent
     // detail for a picture that was never there.
-    const native = await get().ensureFullSource()
-    if (!native || upscaleGeneration !== generation || get().photo?.frameId !== photo.frameId) return null
+    // And from the denoised ones, when there are any: the denoise runs first.
+    const borrowed = await get().borrowSource()
+    if (!borrowed) return null
+    const native = borrowed.bitmap
+    if (upscaleGeneration !== generation || get().photo?.frameId !== photo.frameId) {
+      borrowed.release()
+      return null
+    }
 
     set({ loading: true, loadingLabel: 'Upscaling', loadingProgress: 0, loadingName: photo.meta.name })
     try {
-      const prepared = await prepareUpscale(native, photo.meta, get().edits, photo.frameId, (fraction) => {
+      const now = get().edits
+      const prepared = await prepareUpscale(native, photo.meta, now, denoiseFrameKey(photo.frameId, now), (fraction) => {
         if (upscaleGeneration === generation) set({ loadingProgress: fraction })
       })
       const current = get().photo
@@ -1374,10 +1409,75 @@ export const useEditor = create<EditorState>((set, get) => ({
       get().toast(err instanceof Error ? `Could not upscale — ${err.message}` : 'Could not upscale', 'error')
       return null
     } finally {
+      borrowed.release()
       if (upscaleGeneration === generation) {
         set({ loading: false, loadingLabel: '', loadingProgress: null, loadingName: '' })
       }
     }
+  },
+
+  refreshDenoise() {
+    const photo = get().photo
+    if (!photo || get().edits.aiDenoise <= 0) return Promise.resolve(null)
+    if (photo.denoised) return Promise.resolve(photo.denoised)
+    // One run per picture: the open, the slider and the export can all ask.
+    if (denoiseJob?.frameId === photo.frameId) return denoiseJob.promise
+
+    const mine = (label: string) => label === DENOISE_LABELS.loading || label === DENOISE_LABELS.denoising
+    const job: NonNullable<typeof denoiseJob> = { frameId: photo.frameId, promise: Promise.resolve(null) }
+    job.promise = (async (): Promise<DenoisedView | null> => {
+      try {
+        // From the full-resolution pixels, as the upscale is: noise is a
+        // matter of single pixels, and a preview has already averaged it.
+        const native = await get().ensureFullSource()
+        if (!native || get().photo?.frameId !== photo.frameId) return null
+
+        set({ loading: true, loadingLabel: DENOISE_LABELS.loading, loadingProgress: null, loadingName: photo.meta.name })
+        // A copy: the worker consumes what it is sent, and the editor needs its own.
+        const { bitmap: clean, timing } = await denoiseBitmap(await createImageBitmap(native), (stage, fraction) => {
+          if (get().photo?.frameId !== photo.frameId || !mine(get().loadingLabel)) return
+          set({ loadingLabel: DENOISE_LABELS[stage], loadingProgress: stage === 'denoising' ? fraction : null })
+        })
+        console.info('[35mm] AI denoise', timing)
+
+        const preview = await previewBitmap(clean)
+        const current = get().photo
+        // The pixels it was made from are gone — another photo, or this one
+        // developed again — so it describes nothing that is on screen.
+        if (!current || current.frameId !== photo.frameId || current.source !== native) {
+          clean.close()
+          if (preview !== clean) preview.close()
+          return null
+        }
+        const view: DenoisedView = { clean, preview }
+        denoiseFailure = null
+        set({ photo: { ...current, denoised: view }, histogram: null })
+        return view
+      } catch (err) {
+        if (get().photo?.frameId === photo.frameId) {
+          denoiseFailure = { frameId: photo.frameId, strength: get().edits.aiDenoise }
+          get().toast(err instanceof Error ? `Could not denoise — ${err.message}` : 'Could not denoise', 'error')
+        }
+        return null
+      } finally {
+        if (denoiseJob === job) denoiseJob = null
+        if (mine(get().loadingLabel)) {
+          set({ loading: false, loadingLabel: '', loadingProgress: null, loadingName: '' })
+        }
+      }
+    })()
+    denoiseJob = job
+    return job.promise
+  },
+
+  async borrowSource(edits = get().edits) {
+    const source = await get().ensureFullSource()
+    if (!source) return null
+    if (edits.aiDenoise <= 0) return { bitmap: source, release: () => {} }
+    const view = await get().refreshDenoise()
+    const current = get().photo
+    if (!view || !current || current.denoised !== view) return null
+    return denoisedSource(current.source, view, edits)
   },
 
   /* ─────────────────────────── masks ─────────────────────────── */
@@ -1787,6 +1887,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })
     maybeRedevelop(current, get, set)
     maybeReresolveLens(current, get)
+    maybeRedenoise(get)
     maybeReupscale(get)
     scheduleAutosave(get, set)
   },
@@ -1810,6 +1911,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     maybeReresolveLens(edits, get)
     // The upscaled view is built for a factor and a geometry; an undo can
     // change either, and a view left standing draws at the wrong size.
+    maybeRedenoise(get)
     maybeReupscale(get)
     scheduleAutosave(get, set)
   },
@@ -1831,6 +1933,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })
     maybeRedevelop(before, get, set)
     maybeReresolveLens(edits, get)
+    maybeRedenoise(get)
     maybeReupscale(get)
     scheduleAutosave(get, set)
   },
@@ -1922,6 +2025,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ activeTool: null, toolSnapshot: null, cropping: false, drawingHorizon: false })
     // The crop and retouch tools showed the picture as shot; the view they
     // may have changed is built again now that they are closed.
+    maybeRedenoise(get)
     maybeReupscale(get)
   },
 
@@ -2100,6 +2204,41 @@ export function useRenderEdits(): EditState {
 }
 
 let upscaleGeneration = 0
+
+const DENOISE_LABELS = { loading: 'Loading the denoiser', denoising: 'Denoising' } as const
+/** The model run in flight, so a second request for the same picture joins it. */
+let denoiseJob: { frameId: string; promise: Promise<DenoisedView | null> } | null = null
+let denoiseTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * The last run that failed, so the next unrelated edit does not try it again
+ * and raise the same toast. Moving the slider asks again.
+ */
+let denoiseFailure: { frameId: string; strength: number } | null = null
+
+/** Let the view's bitmaps go, and disown any run still making one from these pixels. */
+function dropDenoised(photo: OpenPhoto): void {
+  if (denoiseJob?.frameId === photo.frameId) denoiseJob = null
+  const view = photo.denoised
+  if (!view) return
+  view.clean.close()
+  if (view.preview !== view.clean) view.preview.close()
+}
+
+/**
+ * The model runs when the denoise is first asked for — a moment after, so the
+ * slider's first drag settles before the wait begins. After that there is a
+ * view, and every later change is only a mix.
+ */
+function maybeRedenoise(get: Getter): void {
+  const { photo, edits } = get()
+  if (!photo || edits.aiDenoise <= 0 || photo.denoised) return
+  if (denoiseFailure?.frameId === photo.frameId && denoiseFailure.strength === edits.aiDenoise) return
+  if (denoiseTimer) clearTimeout(denoiseTimer)
+  denoiseTimer = setTimeout(() => {
+    denoiseTimer = null
+    void get().refreshDenoise()
+  }, 350)
+}
 let upscaleTimer: ReturnType<typeof setTimeout> | null = null
 
 /** Let the view's bitmaps go. The record is left to the caller to replace. */
@@ -2168,6 +2307,7 @@ async function redevelop(get: Getter, set: Setter): Promise<void> {
     if (current.preview !== current.source) current.preview.close()
     // Built from the pixels that were just replaced.
     dropUpscaled(current)
+    dropDenoised(current)
 
     set({
       photo: {
@@ -2177,9 +2317,11 @@ async function redevelop(get: Getter, set: Setter): Promise<void> {
         preview: developed.preview,
         sourceIsPreview: developed.sourceIsPreview,
         upscaled: null,
+        denoised: null,
       },
       histogram: null,
     })
+    maybeRedenoise(get)
     maybeReupscale(get)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not develop that file'

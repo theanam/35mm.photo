@@ -1,12 +1,10 @@
 /// <reference lib="webworker" />
 
 import * as ort from 'onnxruntime-web/webgpu'
-import type { Orientation } from '../io/exif'
-import { applyOrientationTransform } from '../io/orient'
 import { TILE, padTo16, ramp, tileStarts } from './tiles'
 
 /**
- * PROTOTYPE — learned denoising, off the main thread.
+ * Learned denoising, off the main thread.
  *
  * NAFNet (Chen et al., ECCV 2022) at width 32: a U-shaped stack of
  * convolutions with no activation functions, trained on pairs of noisy and
@@ -21,14 +19,9 @@ import { TILE, padTo16, ramp, tileStarts } from './tiles'
 
 export interface DenoiseRequest {
   id: string
-  /** Identifies the picture, so a second request can re-blend without re-running. */
-  key: string
   modelUrl: string
-  /** Absent when asking for a new strength of the picture already denoised. */
-  bitmap?: ImageBitmap
-  orientation: Orientation
-  /** 0..1: how much of the denoised picture replaces the original. */
-  strength: number
+  /** The picture as stored. Consumed: the worker closes it. */
+  bitmap: ImageBitmap
 }
 
 export interface DenoiseTiming {
@@ -39,15 +32,14 @@ export interface DenoiseTiming {
   loadMs: number
   /** The model alone, summed over tiles. */
   inferMs: number
-  /** Everything from the request to the encoded file. */
+  /** Everything from the request to the finished picture. */
   totalMs: number
-  /** True when the model was not run: only the blend changed. */
-  reblended: boolean
 }
 
 export type DenoiseReply =
-  | { id: string; stage: 'loading' | 'denoising' | 'encoding'; fraction: number }
-  | { id: string; ok: true; blob: Blob; timing: DenoiseTiming }
+  | { id: string; stage: 'loading' | 'denoising'; fraction: number }
+  /** The picture with the noise gone, the same size and the same way up as it came. */
+  | { id: string; ok: true; bitmap: ImageBitmap; timing: DenoiseTiming }
   | { id: string; ok: false; error: string }
 
 /** The slice of WebGPU used here; the DOM lib does not describe it. */
@@ -104,19 +96,12 @@ function load(modelUrl: string): Promise<ort.InferenceSession> {
   return attempt
 }
 
-/** The last picture through, so a change of strength costs a blend and not a model run. */
-let last: { key: string; width: number; height: number; source: Uint8ClampedArray; clean: Uint8ClampedArray } | null =
-  null
-
-/** The picture upright, as bytes. */
-function read(bitmap: ImageBitmap, orientation: Orientation) {
-  const swap = orientation >= 5
-  const width = swap ? bitmap.height : bitmap.width
-  const height = swap ? bitmap.width : bitmap.height
+/** The picture as bytes, the way up it is stored. */
+function read(bitmap: ImageBitmap) {
+  const { width, height } = bitmap
   const canvas = new OffscreenCanvas(width, height)
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('no 2D context in the worker')
-  applyOrientationTransform(ctx, orientation, width, height)
   ctx.drawImage(bitmap, 0, 0)
   bitmap.close()
   return { width, height, data: ctx.getImageData(0, 0, width, height).data }
@@ -207,63 +192,41 @@ async function denoise(
 }
 
 async function run(request: DenoiseRequest): Promise<void> {
-  const { id, key } = request
+  const { id } = request
   const began = performance.now()
-  const report = (stage: 'loading' | 'denoising' | 'encoding', fraction: number) =>
+  const report = (stage: 'loading' | 'denoising', fraction: number) =>
     self.postMessage({ id, stage, fraction } satisfies DenoiseReply)
 
-  let loadMs = 0
-  let inferMs = 0
-  let tiles = 0
-  let reblended = true
-
-  if (request.bitmap) {
-    reblended = false
-    last = null
-    report('loading', 0)
-    const model = await load(request.modelUrl)
-    loadMs = performance.now() - began
-
-    const { width, height, data } = read(request.bitmap, request.orientation)
-    report('denoising', 0)
-    const result = await denoise(model, data, width, height, (done, total) => report('denoising', done / total))
-    inferMs = result.inferMs
-    tiles = result.tiles
-    last = { key, width, height, source: data, clean: result.clean }
+  report('loading', 0)
+  let model: ort.InferenceSession
+  try {
+    model = await load(request.modelUrl)
+  } catch (err) {
+    request.bitmap.close()
+    throw err
   }
-  if (!last || last.key !== key) throw new Error('the denoised picture is no longer in hand')
+  const loadMs = performance.now() - began
 
-  report('encoding', 0)
-  const { width, height, source, clean } = last
-  const strength = Math.min(1, Math.max(0, request.strength))
-  const mixed = new Uint8ClampedArray(clean.length)
-  for (let i = 0; i < mixed.length; i += 4) {
-    mixed[i] = source[i] + (clean[i] - source[i]) * strength + 0.5
-    mixed[i + 1] = source[i + 1] + (clean[i + 1] - source[i + 1]) * strength + 0.5
-    mixed[i + 2] = source[i + 2] + (clean[i + 2] - source[i + 2]) * strength + 0.5
-    mixed[i + 3] = 255
-  }
-  const canvas = new OffscreenCanvas(width, height)
-  canvas.getContext('2d')?.putImageData(new ImageData(mixed, width, height), 0, 0)
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const { width, height, data } = read(request.bitmap)
+  report('denoising', 0)
+  const result = await denoise(model, data, width, height, (done, total) => report('denoising', done / total))
+  const bitmap = await createImageBitmap(new ImageData(result.clean as Uint8ClampedArray<ArrayBuffer>, width, height))
 
   const timing: DenoiseTiming = {
     width,
     height,
-    tiles,
+    tiles: result.tiles,
     loadMs,
-    inferMs,
+    inferMs: result.inferMs,
     totalMs: performance.now() - began,
-    reblended,
   }
-  self.postMessage({ id, ok: true, blob, timing } satisfies DenoiseReply)
+  self.postMessage({ id, ok: true, bitmap, timing } satisfies DenoiseReply, [bitmap])
 }
 
 /**
  * One at a time. `run` awaits the GPU between tiles, so a second request
  * arriving mid-picture would otherwise interleave with the first — two sets
- * of tiles through one session, and `last` describing whichever finished
- * second.
+ * of tiles through one session.
  */
 let queue: Promise<void> = Promise.resolve()
 

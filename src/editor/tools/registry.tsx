@@ -183,7 +183,7 @@ export const TOOLS: ToolDef[] = [
     Content: DetailTool,
     isDirty: hasDetailEdits,
     reset: () => ({
-      clarity: 0, texture: 0, dehaze: 0, sharpen: 0, denoiseLuma: 0, denoiseChroma: 0,
+      clarity: 0, texture: 0, dehaze: 0, sharpen: 0, denoiseLuma: 0, denoiseChroma: 0, aiDenoise: 0,
     }),
   },
   {

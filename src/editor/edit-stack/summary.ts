@@ -111,7 +111,8 @@ export function hasToneEdits(edits: EditState): boolean {
 export function hasDetailEdits(edits: EditState): boolean {
   return (
     edits.clarity !== 0 || edits.texture !== 0 || edits.dehaze !== 0 ||
-    edits.sharpen !== 0 || edits.denoiseLuma !== 0 || edits.denoiseChroma !== 0
+    edits.sharpen !== 0 || edits.denoiseLuma !== 0 || edits.denoiseChroma !== 0 ||
+    edits.aiDenoise !== 0
   )
 }
 
@@ -335,13 +336,17 @@ export function buildStack(edits: EditState, meta: ImageMeta | null): StackChip[
           ? `texture ${signed(edits.texture)}`
           : edits.sharpen !== 0
             ? `sharpen ${Math.round(edits.sharpen)}`
-            : `clarity ${signed(edits.clarity)}`
+            : edits.clarity !== 0
+              ? `clarity ${signed(edits.clarity)}`
+              : edits.aiDenoise !== 0
+                ? `AI denoise ${Math.round(edits.aiDenoise)}`
+                : 'noise'
     chips.push({
       id: 'detail',
       label: 'Detail',
       value,
       panel: 'detail',
-      off: () => ({ clarity: 0, texture: 0, dehaze: 0, sharpen: 0, denoiseLuma: 0, denoiseChroma: 0 }),
+      off: () => ({ clarity: 0, texture: 0, dehaze: 0, sharpen: 0, denoiseLuma: 0, denoiseChroma: 0, aiDenoise: 0 }),
     })
   }
 

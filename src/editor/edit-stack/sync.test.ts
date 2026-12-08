@@ -42,6 +42,7 @@ function edited(): EditState {
   e.dehaze = 12
   e.sharpen = 35
   e.denoiseLuma = 20
+  e.aiDenoise = 60
   e.denoiseChroma = 30
   e.halation = 35
   e.glow = 40
