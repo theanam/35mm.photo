@@ -1,3 +1,4 @@
+import { workingFrameId } from './working-frame'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { prioritizeThumbnail, setThumbnailOrder, useEditor } from '../editor/edit-stack/store'
 import { pickFiles } from '../io/file-system'
@@ -41,6 +42,7 @@ export function Filmstrip() {
   const setSelection = useEditor((s) => s.setSelection)
   const setSyncOpen = useEditor((s) => s.setSyncOpen)
   const setStackOpen = useEditor((s) => s.setStackOpen)
+  const working = useEditor(workingFrameId)
   const batch = useEditor((s) => s.batch)
   const removeFrames = useEditor((s) => s.removeFrames)
   const [filter, setFilter] = useState<Filter>('all')
@@ -418,7 +420,7 @@ export function Filmstrip() {
               data-selected={selection.includes(frame.id) || undefined}
               data-batch={batch.statuses[frame.id] || undefined}
               data-error={Boolean(frame.error) || undefined}
-              aria-busy={(!frame.thumbUrl && !frame.error) || undefined}
+              aria-busy={(!frame.thumbUrl && !frame.error) || working === frame.id || undefined}
               onPointerEnter={(event) => hoverFrame(frame.id, event)}
               onPointerLeave={hideTip}
               onPointerDown={hideTip}
@@ -436,7 +438,9 @@ export function Filmstrip() {
               ) : (
                 <span className="thumb__placeholder" data-loading={!frame.error || undefined} aria-hidden />
               )}
-              {batch.statuses[frame.id] === 'working' && (
+              {/* A batch marks each photo as it reaches it; outside one, the
+                  photo being developed, denoised or upscaled is marked. */}
+              {(batch.statuses[frame.id] === 'working' || (!batch.running && working === frame.id)) && (
                 <span className="thumb__spinner" aria-hidden />
               )}
               {batch.statuses[frame.id] === 'done' && (

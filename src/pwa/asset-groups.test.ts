@@ -27,6 +27,8 @@ const BUILD = [
   'assets/upscale-worker-Cx9pLq2a.js',
   'assets/ort-wasm-simd-threaded.asyncify-Ab12Cd34.wasm',
   'models/realesr-general-x4v3.onnx',
+  'assets/denoise-worker-Dn01Se77.js',
+  'models/nafnet-w32-hiso-fp16.onnx',
   'assets/analysis-worker-Qq77Ww11.js',
   'models/mobilenetv2-12-int8.onnx',
   'sw.js',
@@ -71,6 +73,13 @@ describe('groupAssets', () => {
     expect(groups.subject).not.toContain('models/realesr-general-x4v3.onnx')
   })
 
+  it('files the denoiser and its weights under denoise, apart from the upscaler and the detector', () => {
+    expect(groups.denoise).toEqual(['assets/denoise-worker-Dn01Se77.js', 'models/nafnet-w32-hiso-fp16.onnx'])
+    expect(groups.upscale).not.toContain('models/nafnet-w32-hiso-fp16.onnx')
+    expect(groups.subject).not.toContain('models/nafnet-w32-hiso-fp16.onnx')
+    expect(groups.shell).not.toContain('assets/denoise-worker-Dn01Se77.js')
+  })
+
   it('files the scene classifier and its worker under scene, apart from the detector', () => {
     expect(groups.scene).toEqual(['assets/analysis-worker-Qq77Ww11.js', 'models/mobilenetv2-12-int8.onnx'])
     expect(groups.subject).not.toContain('models/mobilenetv2-12-int8.onnx')
@@ -105,13 +114,13 @@ describe('groupAssets', () => {
   })
 
   it('never caches the worker or the manifest that describe the cache', () => {
-    const all = [...groups.shell, ...groups.raw, ...groups.heic, ...groups.subject, ...groups.fill, ...groups.upscale, ...groups.scene]
+    const all = [...groups.shell, ...groups.raw, ...groups.heic, ...groups.subject, ...groups.fill, ...groups.upscale, ...groups.denoise, ...groups.scene]
     expect(all).not.toContain('sw.js')
     expect(all).not.toContain('precache.json')
   })
 
   it('accounts for every file exactly once', () => {
-    const all = [...groups.shell, ...groups.raw, ...groups.heic, ...groups.subject, ...groups.fill, ...groups.upscale, ...groups.scene]
+    const all = [...groups.shell, ...groups.raw, ...groups.heic, ...groups.subject, ...groups.fill, ...groups.upscale, ...groups.denoise, ...groups.scene]
     expect(new Set(all).size).toBe(all.length)
     expect(all.length).toBe(BUILD.length - 3) // sw.js, precache.json, sitemap.xml
   })

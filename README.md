@@ -117,27 +117,30 @@ the camera and lens in the file.
 
 ## On-device AI
 
-Four small models ship with 35mm. All run in a Web Worker on
+Five models ship with 35mm. All run in a Web Worker on
 [ONNX Runtime Web](https://onnxruntime.ai/), with nothing uploaded anywhere:
 the subject detector, smart fill and the scene classifier on your CPU, the
-upscaler on your GPU through WebGPU, falling back to the CPU for a small
-picture. In a browser tab none is downloaded until the feature that uses it
+upscaler and the denoiser on your GPU through WebGPU — the upscaler falling
+back to the CPU for a small picture, the denoiser offered only where there is
+a GPU to run it. In a browser tab none is downloaded until the feature that uses it
 asks — the classifier the first time a photo opens with the auto look on; an
 installed app fetches smart fill on its own. Once fetched, each is kept, so
 they work offline.
 
-| | Subject masks | Smart fill | Upscaling | Auto look |
-| --- | --- | --- | --- | --- |
-| **Model** | [U²-Netp](https://github.com/xuebinqin/U-2-Net) — salient object detection | [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN) — image inpainting (ICCV 2023) | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) general x4 v3 — super-resolution (ICCVW 2021) | [MobileNetV2](https://github.com/onnx/models) — ImageNet classifier (CVPR 2018) |
-| **What it does** | Finds the subject of the photo; a guided filter then refines the edge against the full-resolution picture. Also tells the auto look where the subject is, so skin *on the subject* can call a portrait — a person small in the frame, or wrapped in a towel | Paints in what a heal cannot, on a 512×512 window around the stroke | Enlarges the picture ×4 (×2 is the same pass halved on the way out), in 256 px tiles with 16 px of overlap so the seams never show | Tells the auto look what the photo is of — food, street, interior, landscape, snow or beach, the things a person wears or is wrapped in — so it knows what to leave alone; sunsets and night are read from the picture's own statistics |
-| **Architecture** | U²-Net "portable" | MI-GAN, Places2 512 | SRVGGNetCompact — 32 3×3 convolutions at 64 channels, 1.2 M parameters | MobileNetV2, 3.5 M parameters |
-| **Size** | 2.3 MB | 14.2 MB | 4.9 MB, plus the 27 MB WebGPU runtime the first time | 3.7 MB |
-| **Precision** | float16, converted from the float32 release | float16 weights, float32 arithmetic — within one level of the original | float32, the upstream release unaltered | int8, as the Model Zoo publishes it |
-| **Runs on** | CPU | CPU | GPU (WebGPU); CPU for pictures under 1.2 MP | CPU |
-| **Licence** | Apache-2.0 | MIT | BSD-3-Clause | Apache-2.0 |
+| | Subject masks | Smart fill | Upscaling | Auto look | AI denoise |
+| --- | --- | --- | --- | --- | --- |
+| **Model** | [U²-Netp](https://github.com/xuebinqin/U-2-Net) — salient object detection | [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN) — image inpainting (ICCV 2023) | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) general x4 v3 — super-resolution (ICCVW 2021) | [MobileNetV2](https://github.com/onnx/models) — ImageNet classifier (CVPR 2018) | [NAFNet](https://github.com/megvii-research/NAFNet) width 32 — image restoration (ECCV 2022), fine-tuned for high-ISO camera noise by [AVGVSTVS96/denoise](https://github.com/AVGVSTVS96/denoise) |
+| **What it does** | Finds the subject of the photo; a guided filter then refines the edge against the full-resolution picture. Also tells the auto look where the subject is, so skin *on the subject* can call a portrait — a person small in the frame, or wrapped in a towel | Paints in what a heal cannot, on a 512×512 window around the stroke | Enlarges the picture ×4 (×2 is the same pass halved on the way out), in 256 px tiles with 16 px of overlap so the seams never show | Tells the auto look what the photo is of — food, street, interior, landscape, snow or beach, the things a person wears or is wrapped in — so it knows what to leave alone; sunsets and night are read from the picture's own statistics | Takes the noise out of a high-ISO photo and leaves the detail, in 512 px tiles with 64 px of feathered overlap. Run once per photo, first in the stack; the strength slider then only mixes its picture with the original |
+| **Architecture** | U²-Net "portable" | MI-GAN, Places2 512 | SRVGGNetCompact — 32 3×3 convolutions at 64 channels, 1.2 M parameters | MobileNetV2, 3.5 M parameters | NAFNet — a U-shaped stack of convolutions with no activation functions, 29 M parameters |
+| **Size** | 2.3 MB | 14.2 MB | 4.9 MB, plus the 27 MB WebGPU runtime the first time | 3.7 MB | 59 MB, plus the same 27 MB WebGPU runtime if the upscaler has not already fetched it |
+| **Precision** | float16, converted from the float32 release | float16 weights, float32 arithmetic — within one level of the original | float32, the upstream release unaltered | int8, as the Model Zoo publishes it | float16 weights, with normalisation and pooling kept in float32 |
+| **Runs on** | CPU | CPU | GPU (WebGPU); CPU for pictures under 1.2 MP | CPU | GPU (WebGPU with half-float shaders) only |
+| **Licence** | Apache-2.0 | MIT | BSD-3-Clause | Apache-2.0 | MIT |
 
-All four were picked for being small enough to ship to a browser and licensed
-openly enough to ship at all. Details, conversions and the reasons behind them
+The first four were picked for being small enough to ship to a browser, and
+all five for being licensed openly enough to ship at all. The denoiser is the
+exception on size, and is why it is the one model that says what it will
+download before it is asked for. Details, conversions and the reasons behind them
 are in [public/models/README.md](public/models/README.md).
 
 ## Everything else it does
@@ -199,6 +202,22 @@ the stack shows it, ⌘Z undoes it. The model is fetched the first time, like
 the subject detector.
 
 <a id="stacking-a-bracket"></a>
+
+### AI denoise, for the high-ISO ones
+
+Detail & noise has two filters and one model. The filters — Luma NR and
+Chroma NR — are instant and trade noise for detail. **AI denoise** is NAFNet
+(see [On-device AI](#on-device-ai)), which takes the grain out and leaves the
+detail, at the price of a wait: a little under a second per megapixel on a
+laptop GPU, and 59 MB to fetch the first time. So it is switched on with a
+button that says what it will cost for this photo, not with a slider.
+
+It runs once per photo, first in the stack, at full strength, and the result
+is kept beside the original. The Strength slider only mixes the two, so it is
+instant; retouching, the grade, the upscale and the export all work on the
+cleaned picture; Split view (`\`) shows the photo as shot on its before side;
+⌘Z undoes it. It needs WebGPU with half-float shaders, and says so where it
+cannot run.
 
 ### Stacking a bracket
 

@@ -2979,6 +2979,20 @@ kbd {
 .subject-crop__go:hover:not(:disabled) { background: var(--accent-tint); }
 .subject-crop__go:disabled { opacity: 0.55; }
 
+/* Switching the denoise on, and trying it again: the one control in its
+   section until the model has run, so it takes the section's whole line. */
+.ai-denoise__go {
+  justify-content: center;
+  font-size: 14px;
+  padding: 7px 14px;
+  color: var(--accent-text);
+  background: var(--surface);
+  border-color: var(--accent);
+}
+.ai-denoise__go:hover:not(:disabled) { background: var(--accent-tint); }
+.ai-denoise__go:disabled { opacity: 0.55; }
+.tool__hint.ai-denoise__error { color: #e8b6ae; }
+
 /* A chip that opens something, rather than one that chooses. Marked by the
    text going bright and a caret, not by the filled treatment the aspect chips
    use for the one that is selected — two chips lit the same way in one row

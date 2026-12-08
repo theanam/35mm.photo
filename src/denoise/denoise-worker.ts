@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 
 import * as ort from 'onnxruntime-web/webgpu'
-import { TILE, padTo16, ramp, tileStarts } from './tiles'
+import { Cancellations, TILE, padTo16, ramp, tileStarts } from './tiles'
 
 /**
  * Learned denoising, off the main thread.
@@ -36,11 +36,24 @@ export interface DenoiseTiming {
   totalMs: number
 }
 
+/**
+ * What the wait is for. The weights are only downloaded once, and the session
+ * only started once a visit, so most runs go straight to the last of these.
+ * `fraction` is null where there is nothing to count: a download whose length
+ * the server did not give, and the start, which the runtime does not report.
+ */
+export type DenoiseStage = 'downloading' | 'starting' | 'denoising'
+
+/** Call off a request, running or still queued. It answers with `cancelled`. */
+export interface DenoiseCancel {
+  cancel: string
+}
+
 export type DenoiseReply =
-  | { id: string; stage: 'loading' | 'denoising'; fraction: number }
+  | { id: string; stage: DenoiseStage; fraction: number | null }
   /** The picture with the noise gone, the same size and the same way up as it came. */
   | { id: string; ok: true; bitmap: ImageBitmap; timing: DenoiseTiming }
-  | { id: string; ok: false; error: string }
+  | { id: string; ok: false; error: string; cancelled?: boolean }
 
 /** The slice of WebGPU used here; the DOM lib does not describe it. */
 interface Adapter {
@@ -65,26 +78,80 @@ const LIMITS = [
   'maxComputeWorkgroupSizeZ',
 ]
 
+/**
+ * The weights, counted as they arrive: at 59 MB they are the longest wait the
+ * feature has, and the only one that depends on somebody's connection. The
+ * service worker keeps them once fetched, so this is counted once.
+ */
+async function fetchWeights(modelUrl: string, onProgress: (fraction: number | null) => void): Promise<Uint8Array> {
+  let response: Response
+  try {
+    response = await fetch(modelUrl)
+  } catch {
+    throw new Error('The denoising model could not be downloaded. Check the connection and try again.')
+  }
+  // A host that answers every unknown path with its front page says 200 for
+  // a file it does not have; a page is not a model, whatever the status.
+  const page = (response.headers.get('content-type') ?? '').includes('text/html')
+  if (!response.ok || page) {
+    throw new Error(
+      response.status === 404 || page
+        ? 'The denoising model is not on this site.'
+        : `The denoising model could not be downloaded (${response.status}).`,
+    )
+  }
+
+  const length = Number(response.headers.get('content-length'))
+  if (!response.body || !Number.isFinite(length) || length <= 0) {
+    onProgress(null)
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
+  const bytes = new Uint8Array(length)
+  const reader = response.body.getReader()
+  let at = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    // More than the server said was coming is not the file that was asked for.
+    if (at + value.length > length) throw new Error('The denoising model did not download cleanly. Try again.')
+    bytes.set(value, at)
+    at += value.length
+    onProgress(at / length)
+  }
+  if (at !== length) throw new Error('The denoising model did not download cleanly. Try again.')
+  return bytes
+}
+
 let session: Promise<ort.InferenceSession> | null = null
 
-function load(modelUrl: string): Promise<ort.InferenceSession> {
+function load(
+  modelUrl: string,
+  report: (stage: DenoiseStage, fraction: number | null) => void,
+): Promise<ort.InferenceSession> {
   if (session) return session
   const attempt = (async () => {
+    // The GPU is asked first: one that cannot run the model should say so
+    // before 59 MB has been fetched to find out.
     const adapter = await (navigator as GpuNavigator).gpu?.requestAdapter({
       powerPreference: 'high-performance',
     })
     if (!adapter) throw new Error('AI denoise needs WebGPU, which this browser does not have.')
     if (!adapter.features.has('shader-f16')) {
-      throw new Error('AI denoise needs half-float shaders, which this GPU does not offer.')
+      throw new Error('AI denoise needs half-float shaders, which this GPU does not have.')
     }
     const device = await adapter.requestDevice({
       requiredFeatures: FEATURES.filter((f) => adapter.features.has(f)),
       requiredLimits: Object.fromEntries(LIMITS.map((name) => [name, adapter.limits[name]])),
     })
 
+    report('downloading', 0)
+    const weights = await fetchWeights(modelUrl, (fraction) => report('downloading', fraction))
+
+    report('starting', null)
     ort.env.wasm.numThreads = 1
     ort.env.logLevel = 'error'
-    return ort.InferenceSession.create(modelUrl, {
+    return ort.InferenceSession.create(weights, {
       executionProviders: [{ name: 'webgpu', preferredLayout: 'NCHW', device: device as never }],
       graphOptimizationLevel: 'all',
     })
@@ -113,6 +180,7 @@ async function denoise(
   W: number,
   H: number,
   onTile: (done: number, total: number) => void,
+  stopped: () => boolean,
 ): Promise<{ clean: Uint8ClampedArray; tiles: number; inferMs: number }> {
   const xs = tileStarts(W)
   const ys = tileStarts(H)
@@ -139,6 +207,9 @@ async function denoise(
     const ry = ramp(winH, r === 0, r === ys.length - 1)
 
     for (let c = 0; c < xs.length; c++) {
+      // Between tiles is the only place a run can stop: the GPU has the one
+      // in hand until it answers.
+      if (stopped()) throw new Cancelled()
       const wx = xs[c]
       const rx = ramp(winW, c === 0, c === xs.length - 1)
 
@@ -191,25 +262,36 @@ async function denoise(
   return { clean, tiles: total, inferMs }
 }
 
+class Cancelled extends Error {}
+
+const cancellations = new Cancellations()
+
 async function run(request: DenoiseRequest): Promise<void> {
   const { id } = request
+  if (cancellations.has(id)) {
+    request.bitmap.close()
+    throw new Cancelled()
+  }
   const began = performance.now()
-  const report = (stage: 'loading' | 'denoising', fraction: number) =>
+  const report = (stage: DenoiseStage, fraction: number | null) =>
     self.postMessage({ id, stage, fraction } satisfies DenoiseReply)
 
-  report('loading', 0)
   let model: ort.InferenceSession
   try {
-    model = await load(request.modelUrl)
+    model = await load(request.modelUrl, report)
   } catch (err) {
     request.bitmap.close()
     throw err
   }
   const loadMs = performance.now() - began
+  if (cancellations.has(id)) {
+    request.bitmap.close()
+    throw new Cancelled()
+  }
 
   const { width, height, data } = read(request.bitmap)
   report('denoising', 0)
-  const result = await denoise(model, data, width, height, (done, total) => report('denoising', done / total))
+  const result = await denoise(model, data, width, height, (done, total) => report('denoising', done / total), () => cancellations.has(id))
   const bitmap = await createImageBitmap(new ImageData(result.clean as Uint8ClampedArray<ArrayBuffer>, width, height))
 
   const timing: DenoiseTiming = {
@@ -230,14 +312,22 @@ async function run(request: DenoiseRequest): Promise<void> {
  */
 let queue: Promise<void> = Promise.resolve()
 
-self.addEventListener('message', (event: MessageEvent<DenoiseRequest>) => {
+self.addEventListener('message', (event: MessageEvent<DenoiseRequest | DenoiseCancel>) => {
+  const message = event.data
+  if ('cancel' in message) {
+    cancellations.cancel(message.cancel)
+    return
+  }
   queue = queue.then(() =>
-    run(event.data).catch((err) => {
-      self.postMessage({
-        id: event.data.id,
-        ok: false,
-        error: err instanceof Error ? err.message : 'could not denoise the photo',
-      } satisfies DenoiseReply)
-    }),
+    run(message)
+      .catch((err) => {
+        self.postMessage({
+          id: message.id,
+          ok: false,
+          cancelled: err instanceof Cancelled || undefined,
+          error: err instanceof Cancelled ? 'cancelled' : err instanceof Error ? err.message : 'could not denoise the photo',
+        } satisfies DenoiseReply)
+      })
+      .finally(() => cancellations.settle(message.id)),
   )
 })

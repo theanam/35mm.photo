@@ -1,9 +1,10 @@
 #!/bin/sh
-# PROTOTYPE. Fetches the weights the AI denoise prototype runs: NAFNet width
-# 32, fine-tuned for high-ISO camera noise, fp16 — 59 MB, published in three
-# parts by https://github.com/AVGVSTVS96/denoise (MIT). Not committed here:
-# the fine-tuned weights carry no licence statement of their own, so they are
-# for measuring with, not yet for shipping.
+# Fetches the weights AI denoise runs: NAFNet width 32, fine-tuned for
+# high-ISO camera noise, fp16 — 59 MB, published in three parts by
+# https://github.com/AVGVSTVS96/denoise (MIT). The file is committed; this is
+# how it was obtained, and reproduces it byte for byte: what arrives is
+# checked against the SHA-256 below and refused if it differs. See
+# public/models/README.md.
 set -eu
 
 SHA=20bcbdcbbd70cc8ca754f58861dfadc0eb8d32cfd7b45db1ecb2a6578401e720

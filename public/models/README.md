@@ -94,6 +94,54 @@ M-series laptop: about a quarter of a second per 512² of input on WebGPU, and
 thirteen seconds on the CPU, which is why the CPU is only offered a small
 picture.
 
+## `nafnet-w32-hiso-fp16.onnx`
+
+NAFNet at width 32, fine-tuned for high-ISO camera noise — image restoration,
+the model behind AI denoise in Detail & noise. 59.4 MB. Takes an RGB picture
+as float32 NCHW in 0..1, each side a multiple of 16, and returns the same
+picture with the noise gone.
+
+| | |
+| --- | --- |
+| Licence | MIT (architecture and published weights: megvii-research/NAFNet; fine-tune and export: AVGVSTVS96/denoise) |
+| Paper | Chen et al., *Simple Baselines for Image Restoration*, ECCV 2022 |
+| Source | https://github.com/megvii-research/NAFNet (`NAFNet-SIDD-width32`) |
+| Fine-tune and ONNX export | https://github.com/AVGVSTVS96/denoise (`public/model/20bcbdcb`, three parts) |
+| Trained on | SIDD, then fine-tuned on NIND high-ISO camera shots mixed with SIDD crops |
+| SHA-256 | `20bcbdcbbd70cc8ca754f58861dfadc0eb8d32cfd7b45db1ecb2a6578401e720` |
+
+Committed, like every other file here and for the same reason: a build that
+reaches the network for a required asset breaks the day the host does. It is
+four times the size of the next largest, which is the price of that.
+`scripts/fetch-denoise-model.sh` is how it was obtained, and reproduces it:
+it fetches the three parts upstream publishes, joins them, and refuses the
+result unless it matches the checksum above.
+
+The fine-tune is what it was chosen for. The published SIDD weights are
+trained on phone sensors; on a camera at ISO 12,800 and up the fine-tuned
+weights are 0.7 dB better on held-out NIND shots by their author's figures,
+for a tenth of a decibel lost on phones. The export bounds each block's
+channel attention, so dark high-ISO shadows do not turn into a striped grid,
+and keeps LayerNorm and pooling in float32, so WebGPU does not return NaN.
+
+### Precision
+
+Float16 weights, which is what makes it 59 MB rather than 118, and why it
+needs the GPU's `shader-f16` feature — asked for before the download, so a
+GPU without it is told so without fetching anything.
+
+### How it is run
+
+On ONNX Runtime's WebGPU build, the same 27 MB runtime as the upscaler. Tiled:
+512 px tiles with 64 px of overlap, crossfaded across the overlap. Measured on
+an Apple M-series laptop: 14 s for 16 MP, a little under a second per
+megapixel. There is no CPU path: at sixteen billion multiply-adds per 256²
+there is none worth offering.
+
+Once per photo, at full strength. The result is kept beside the original and
+the Strength slider mixes the two, so the model is not run again to change
+how much of it is used.
+
 ## `mobilenetv2-12-int8.onnx`
 
 MobileNetV2 — the ImageNet classifier behind the auto look's scene tag. 3.7 MB,

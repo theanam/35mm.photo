@@ -1,5 +1,5 @@
 import type { EditState } from '../editor/edit-stack/types'
-import { denoiseBitmap } from './denoise'
+import { denoiseBitmap, type DenoiseStage } from './denoise'
 
 /**
  * AI denoise as a stage of the stack — the first one: the picture is cleaned
@@ -16,6 +16,13 @@ export interface DenoisedView {
   /** The same, scaled for the viewport. */
   preview: ImageBitmap
 }
+
+/**
+ * Where the strength starts when the denoise is switched on. Not all of it:
+ * the model's own picture is clean to the point of smooth, and most of the
+ * way there keeps a little of the photo's texture. The slider goes either way.
+ */
+export const DEFAULT_STRENGTH = 70
 
 /** 0..1: how much of the model's picture replaces the original. */
 export function denoiseMix(edits: Pick<EditState, 'aiDenoise'>): number {
@@ -74,11 +81,9 @@ export function denoisedSource(original: ImageBitmap, view: DenoisedView | null,
 export async function denoiseForExport(
   original: ImageBitmap,
   edits: Pick<EditState, 'aiDenoise'>,
-  onProgress?: (fraction: number) => void,
+  onProgress?: (stage: DenoiseStage, fraction: number | null) => void,
 ): Promise<ImageBitmap> {
-  const { bitmap: clean } = await denoiseBitmap(await createImageBitmap(original), (stage, fraction) => {
-    if (stage === 'denoising') onProgress?.(fraction)
-  })
+  const { bitmap: clean } = await denoiseBitmap(await createImageBitmap(original), onProgress)
   const mix = denoiseMix(edits)
   if (mix === 1) return clean
   try {

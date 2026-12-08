@@ -38,3 +38,74 @@ export function ramp(length: number, first: boolean, last: boolean, overlap = OV
   }
   return out
 }
+
+/** The weights, and the WebGPU build of the runtime they share with the upscaler. */
+export const MODEL_MB = 59
+export const RUNTIME_MB = 27
+
+/**
+ * Roughly how long the model takes over a picture, for saying so before it
+ * is run. Measured on an Apple M-series laptop: 14 s for 16 MP, which is a
+ * little under a second per megapixel and scales with the count of tiles.
+ */
+export function estimateSeconds(width: number, height: number): number {
+  return Math.max(1, (width * height) / 1e6 * 0.9)
+}
+
+/** "about 14 s", "about 1 min", "about 2 min": no more exact than the estimate is. */
+export function describeSeconds(seconds: number): string {
+  if (seconds < 50) return `about ${Math.max(1, Math.round(seconds))} s`
+  return `about ${Math.max(1, Math.round(seconds / 60))} min`
+}
+
+/**
+ * Requests that have been called off. A run is tiles through a GPU, one at a
+ * time, and a photo that has been closed or developed again has no use for
+ * the rest of them — nor has the next photo, waiting behind it in the queue.
+ * A cancellation can arrive before its request has started, so it is kept
+ * until that request asks.
+ */
+export class Cancellations {
+  private ids = new Set<string>()
+
+  cancel(id: string): void {
+    this.ids.add(id)
+  }
+
+  /** Whether `id` was called off. */
+  has(id: string): boolean {
+    return this.ids.has(id)
+  }
+
+  /** The request is over, one way or the other: forget it. */
+  settle(id: string): void {
+    this.ids.delete(id)
+  }
+}
+
+/** What each stage of the wait is called, wherever the wait is shown. */
+export const STAGE_LABELS = {
+  downloading: 'Downloading the denoiser',
+  starting: 'Starting the denoiser',
+  denoising: 'Denoising',
+} as const
+
+/** A stage and how far through it, as one line: "Denoising 43%", "Starting the denoiser…". */
+export function describeStage(stage: keyof typeof STAGE_LABELS, fraction: number | null): string {
+  const label = STAGE_LABELS[stage]
+  return fraction === null ? `${label}…` : `${label} ${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`
+}
+
+/**
+ * What switching the denoise on will cost, said before it is switched on:
+ * how long the model takes over this picture, and what has to be downloaded
+ * first. `download` is megabytes still to fetch, or null while that is not
+ * yet known — in which case nothing is claimed about it.
+ */
+export function costLine(width: number, height: number, download: number | null, done: boolean): string {
+  if (done) return 'Already made for this photo, so switching it back on is instant.'
+  const megapixels = (width * height) / 1e6
+  const size = megapixels >= 10 ? Math.round(megapixels) : Math.round(megapixels * 10) / 10
+  const wait = `Takes ${describeSeconds(estimateSeconds(width, height))} for this ${size} MP photo, on your GPU.`
+  return download ? `${wait} Downloads ${download} MB the first time.` : wait
+}

@@ -18,6 +18,9 @@
  *                      build of the runtime (`asyncify`, or `jspi` on a browser
  *                      that has it) — a different binary from the detector's,
  *                      fetched the first time a photo is upscaled
+ *   denoise  ~59 MB    the denoising model and its worker, fetched the first
+ *                      time a photo is denoised; the WebGPU runtime is the
+ *                      upscaler's, and shared
  *
  * ## Why this matches names, and why that is guarded
  *
@@ -45,6 +48,8 @@ export interface AssetGroups {
   subject: string[]
   fill: string[]
   upscale: string[]
+  /** The denoising model and its worker. */
+  denoise: string[]
   /** The auto look's scene classifier and its worker. */
   scene: string[]
 }
@@ -55,10 +60,16 @@ export interface AssetGroups {
  * detector's pattern would otherwise claim by the `ort-wasm` prefix, so this
  * is checked first. The weights are named for the model.
  */
-// PROTOTYPE: the denoiser rides in this group — it uses the same WebGPU
-// runtime — so its 59 MB of weights cannot be taken for the detector's.
-const UPSCALE =
-  /(^|\/)(upscale|denoise)-worker-|\.(asyncify|jspi|jsep)-|(^|\/)(realesr|nafnet)[^/]*\.onnx$/
+const UPSCALE = /(^|\/)upscale-worker-|\.(asyncify|jspi|jsep)-|(^|\/)realesr[^/]*\.onnx$/
+
+/**
+ * AI denoise: its worker and its weights, which at 59 MB are the largest
+ * file the app has and the last that should be taken for something else's.
+ * Its runtime is the WebGPU build above, shared with the upscaler and filed
+ * there. Checked before the detector's pattern, which would take the weights
+ * by their extension.
+ */
+const DENOISE = /(^|\/)denoise-worker-|(^|\/)nafnet[^/]*\.onnx$/
 
 /**
  * The salient object detector. Its ONNX Runtime is compiled into the worker
@@ -100,11 +111,12 @@ const RAW = /(^|\/)(libraw|decode-raw|preview-worker|worker)-/
 const NEVER = /(^|\/)(sw\.js|precache\.json|sitemap\.xml|chunks\.json)$/
 
 export function groupAssets(files: string[]): AssetGroups {
-  const groups: AssetGroups = { shell: [], raw: [], heic: [], subject: [], fill: [], upscale: [], scene: [] }
+  const groups: AssetGroups = { shell: [], raw: [], heic: [], subject: [], fill: [], upscale: [], denoise: [], scene: [] }
 
   for (const file of files) {
     if (NEVER.test(file)) continue
     if (UPSCALE.test(file)) groups.upscale.push(file)
+    else if (DENOISE.test(file)) groups.denoise.push(file)
     else if (FILL.test(file)) groups.fill.push(file)
     else if (SCENE.test(file)) groups.scene.push(file)
     else if (SUBJECT.test(file)) groups.subject.push(file)
@@ -139,7 +151,7 @@ export function verifyGroups(groups: AssetGroups): string[] {
     }
   }
 
-  for (const key of ['shell', 'raw', 'heic', 'subject', 'fill', 'upscale', 'scene'] as const) {
+  for (const key of ['shell', 'raw', 'heic', 'subject', 'fill', 'upscale', 'denoise', 'scene'] as const) {
     if (!groups[key].length) {
       problems.push(
         `the "${key}" group is empty, which means its files were renamed and are ` +

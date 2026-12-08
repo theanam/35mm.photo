@@ -1,6 +1,6 @@
 import { Slider, formatPlain } from '../../app/ui/Slider'
 import { useEditor } from '../edit-stack/store'
-import { canDenoise } from '../../denoise/denoise'
+import { AiDenoise } from './AiDenoise'
 
 export function DetailTool() {
   const edits = useEditor((s) => s.edits)
@@ -70,29 +70,13 @@ export function DetailTool() {
             format={(v) => formatPlain(v)}
             onChange={(v) => update({ denoiseChroma: v }, 'denoise-chroma')}
           />
-          {canDenoise() ? (
-            <Slider
-              label="AI denoise"
-              value={edits.aiDenoise}
-              min={0}
-              max={100}
-              origin={0}
-              format={(v) => formatPlain(v)}
-              onChange={(v) => update({ aiDenoise: v }, 'ai-denoise')}
-            />
-          ) : (
-            <p className="tool__hint">AI denoise needs WebGPU, which this browser does not have.</p>
-          )}
-          <p className="tool__hint">
-            AI denoise runs a 59 MB model on your GPU the first time it is raised on a photo —
-            about a second for each megapixel — and after that the slider only mixes the result
-            in. Press \ or open Split view to compare.
-          </p>
           <p className="tool__hint">
             These read at 100% zoom. Fitted to the window the preview is downsampled, so
             sharpening looks weaker here than in the exported file.
           </p>
         </section>
+
+        <AiDenoise />
       </div>
     </div>
   )

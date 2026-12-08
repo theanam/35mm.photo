@@ -3,7 +3,8 @@ import { defaultEdits } from '../editor/edit-stack/defaults'
 import { buildStack, hasDetailEdits, withHidden } from '../editor/edit-stack/summary'
 import { applySyncScope } from '../editor/edit-stack/sync'
 import { upscaleSignature } from '../upscale/region'
-import { denoiseFrameKey, denoiseMix, denoisedSource, type DenoisedView } from './inline'
+import { supportFrom, supportMessage } from './denoise'
+import { DEFAULT_STRENGTH, denoiseFrameKey, denoiseMix, denoisedSource, type DenoisedView } from './inline'
 
 /** Stand-ins: at the two ends of the slider nothing is drawn, only lent. */
 const original = { width: 4, height: 2 } as ImageBitmap
@@ -68,5 +69,27 @@ describe('AI denoise as an edit', () => {
   it('rebuilds the upscaled view when the mix changes, since the model reads the denoised picture', () => {
     const edits = { ...defaultEdits(), upscale: 2 as const }
     expect(upscaleSignature({ ...edits, aiDenoise: 40 })).not.toBe(upscaleSignature(edits))
+  })
+})
+
+describe('whether this machine can denoise', () => {
+  const adapter = (features: string[]) => ({ features: { has: (name: string) => features.includes(name) } })
+
+  it('needs an adapter, and half-float shaders on it', () => {
+    expect(supportFrom(null)).toBe('no-webgpu')
+    expect(supportFrom(undefined)).toBe('no-webgpu')
+    expect(supportFrom(adapter([]))).toBe('no-f16')
+    expect(supportFrom(adapter(['shader-f16']))).toBe('ready')
+  })
+
+  it('says which of the two is missing, and nothing when neither is', () => {
+    expect(supportMessage('ready')).toBeNull()
+    expect(supportMessage('no-webgpu')).toMatch(/WebGPU/)
+    expect(supportMessage('no-f16')).toMatch(/half-float/)
+  })
+
+  it('starts the strength short of everything the model gives', () => {
+    expect(DEFAULT_STRENGTH).toBeGreaterThan(0)
+    expect(DEFAULT_STRENGTH).toBeLessThan(100)
   })
 })
