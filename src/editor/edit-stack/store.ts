@@ -43,6 +43,7 @@ import {
   type MaskAdjust,
   type MaskKind,
   type RetouchStroke,
+  type GradeZoneId,
 } from './types'
 import { DEFAULT_STRENGTH, planStroke, prepareFillModel } from '../../retouch/retouch'
 import { loadFillReady, loadSmartFill, saveSmartFill } from '../../retouch/preference'
@@ -52,6 +53,7 @@ import { developFor, developFullSource } from '../../io/develop'
 import { prepareUpscale, upscaleSignature, type UpscaledView } from '../../upscale/inline'
 import { DenoiseCancelled, denoiseBitmap, type DenoiseStage } from '../../denoise/denoise'
 import { STAGE_LABELS as DENOISE_LABELS } from '../../denoise/tiles'
+import { withoutGradeZone } from '../tools/wheel-geometry'
 import { denoiseFrameKey, denoisedSource, type Borrowed, type DenoisedView } from '../../denoise/inline'
 import type { DecodeStage } from '../../io/decode'
 import { extensionOf, isRawFile } from '../../io/formats'
@@ -465,6 +467,12 @@ interface EditorState {
   setTourOpen: (open: boolean) => void
   setSyncOpen: (open: boolean) => void
   setStackOpen: (open: boolean) => void
+  /**
+   * A zone of the colour grade the photo is being shown without, while the
+   * eye under its wheel is held. Not an edit: nothing is saved or undone.
+   */
+  gradePeek: GradeZoneId | null
+  setGradePeek: (zone: GradeZoneId | null) => void
   setExifOpen: (open: boolean) => void
   setResetOpen: (open: boolean) => void
   setExportSettings: (patch: Partial<ExportSettings>) => void
@@ -573,6 +581,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   tourOpen: !tourSeen(),
   syncOpen: false,
   stackOpen: false,
+  gradePeek: null,
   exifOpen: false,
   resetOpen: false,
   batch: { ...IDLE_BATCH },
@@ -2096,6 +2105,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ stackOpen: open })
   },
 
+  setGradePeek(zone) {
+    if (get().gradePeek !== zone) set({ gradePeek: zone })
+  },
+
   setExifOpen(open) {
     set({ exifOpen: open })
   },
@@ -2236,7 +2249,8 @@ export function useRenderEdits(): EditState {
   const edits = useEditor((s) => s.edits)
   const hidden = useEditor((s) => s.hidden)
   const meta = useEditor((s) => s.photo?.meta ?? null)
-  return useMemo(() => withHidden(edits, hidden, meta), [edits, hidden, meta])
+  const peek = useEditor((s) => s.gradePeek)
+  return useMemo(() => withoutGradeZone(withHidden(edits, hidden, meta), peek), [edits, hidden, meta, peek])
 }
 
 let upscaleGeneration = 0

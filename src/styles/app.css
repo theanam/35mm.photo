@@ -1998,38 +1998,201 @@
 
 /* ──────────────────────── colour grading ──────────────────────── */
 
-.grade-zones { display: flex; flex-direction: column; gap: 4px; }
+/* Laid out as Lightroom's Color Grading panel is, so a hand trained there
+   lands in the same place: the Adjust row, midtones above shadows and
+   highlights, a luminance slider and an eye under each wheel. */
 
-.grade-zone {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  font-size: 13px;
-  text-align: left;
-  color: var(--text-muted);
+.grade-adjust { display: flex; align-items: center; gap: 4px; }
+.grade-adjust__label { flex: 1; font-size: 13px; color: var(--text-muted); }
+
+.grade-adjust__view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.grade-zone:hover { color: var(--text); background: var(--surface); }
-.grade-zone[data-active] {
-  color: var(--text);
-  background: var(--surface);
-  border-color: var(--line-strong);
+.grade-adjust__view:hover { background: var(--surface); }
+.grade-adjust__view[data-active] { background: var(--surface); border-color: var(--line-strong); }
+/* The mark under a zone that is carrying a tint, as Lightroom marks it. */
+.grade-adjust__view[data-touched]::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
-/* Hollow until the zone carries a tint, so the row reads as a state at a
-   glance rather than needing every swatch to be interpreted. */
-.grade-zone__dot {
+/* The zones as tones: a dark disc, a mid one, a light one, and a half-and-half
+   for the grade that ignores tone. */
+.grade-adjust__icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
+  box-sizing: border-box;
+}
+.grade-adjust__view[data-active] .grade-adjust__icon { border-color: var(--text); }
+.grade-adjust__icon[data-view='shadows'] { background: #1b1b1b; }
+.grade-adjust__icon[data-view='midtones'] { background: #7c7c7c; }
+.grade-adjust__icon[data-view='highlights'] { background: #e9e6df; }
+.grade-adjust__icon[data-view='global'] { background: linear-gradient(90deg, #e9e6df 50%, #1b1b1b 50%); }
+/* All three: three small discs in a triangle. */
+.grade-adjust__icon[data-view='three'] {
+  width: 17px;
+  height: 16px;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 50% 22%, var(--text-muted) 0 3.2px, transparent 3.7px),
+    radial-gradient(circle at 20% 76%, var(--text-muted) 0 3.2px, transparent 3.7px),
+    radial-gradient(circle at 80% 76%, var(--text-muted) 0 3.2px, transparent 3.7px);
+}
+.grade-adjust__view[data-active] .grade-adjust__icon[data-view='three'] { filter: brightness(1.5); }
+
+.grade-wheels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas: 'mid mid' 'shadows highlights';
+  gap: 14px 22px;
+  justify-items: center;
+}
+.grade-wheels__zone {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.grade-wheels__zone[data-zone='midtones'] { grid-area: mid; width: calc(50% - 11px); }
+.grade-wheels__zone[data-zone='shadows'] { grid-area: shadows; }
+.grade-wheels__zone[data-zone='highlights'] { grid-area: highlights; }
+
+.grade-wheels__name {
+  padding: 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.grade-wheels__name:hover { color: var(--text); }
+
+/* The rim marker sits outside the face, so the wheel keeps a margin for it. */
+.wheel { position: relative; width: 100%; aspect-ratio: 1; padding: 9%; box-sizing: border-box; }
+.wheel__face {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  cursor: crosshair;
+  touch-action: none;
+}
+.wheel__face:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.wheel__point {
+  position: absolute;
   width: 12px;
   height: 12px;
-  flex: none;
+  margin: -6px 0 0 -6px;
   border-radius: 50%;
-  border: 1px solid var(--line-strong);
+  border: 1.5px solid #151515;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+  box-sizing: border-box;
+  pointer-events: none;
 }
-.grade-zone[data-touched] .grade-zone__dot { border-color: transparent; }
+/* Positioned against the padded box: 50% ± is measured to the face's rim by
+   the component, which reaches a little past it. */
+.wheel__rim {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  touch-action: none;
+}
+.wheel__rim[data-idle] { opacity: 0.45; }
+
+.grade-lum { display: flex; align-items: center; gap: 6px; }
+.grade-lum input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.grade-lum input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  /* Darker to lighter, but never as dark as the panel behind it: a track that
+     fades into its background reads as one that tapers. The outline is the
+     same at both ends, so the track is the same thickness along its length. */
+  background: linear-gradient(90deg, #5a5855, #e9e6df);
+  box-shadow: 0 0 0 1px rgba(233, 230, 223, 0.22);
+}
+.grade-lum input[type='range']::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  /* Darker to lighter, but never as dark as the panel behind it: a track that
+     fades into its background reads as one that tapers. The outline is the
+     same at both ends, so the track is the same thickness along its length. */
+  background: linear-gradient(90deg, #5a5855, #e9e6df);
+  box-shadow: 0 0 0 1px rgba(233, 230, 223, 0.22);
+}
+.grade-lum input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+.grade-lum input[type='range']::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+.grade-lum input[type='range']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.grade-eye {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.grade-eye:hover:not(:disabled) { color: var(--text); background: var(--surface); }
+.grade-eye:active:not(:disabled) { color: var(--accent-text); }
+.grade-eye:disabled { opacity: 0.3; cursor: default; }
+
+/* One zone large: the wheel is the control, so it gets the panel's width, up
+   to the size at which a point can no longer be placed any more finely. */
+.grade-single .wheel { max-width: 240px; align-self: center; }
 
 /* ──────────────────────── filmstrip edited marker ──────────────────────── */
 

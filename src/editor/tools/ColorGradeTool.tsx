@@ -1,7 +1,10 @@
 import { useState } from 'react'
-import { Slider } from '../../app/ui/Slider'
+import { Slider, formatPlain } from '../../app/ui/Slider'
+import { IconEye } from '../../app/ui/icons'
 import { useEditor } from '../edit-stack/store'
-import { GRADE_ZONES, type GradeZoneId } from '../edit-stack/types'
+import type { GradeZone, GradeZoneId } from '../edit-stack/types'
+import { ColorWheel } from './ColorWheel'
+import { zoneTouched } from './wheel-geometry'
 
 const ZONE_LABEL: Record<GradeZoneId, string> = {
   shadows: 'Shadows',
@@ -10,120 +13,148 @@ const ZONE_LABEL: Record<GradeZoneId, string> = {
   global: 'Global',
 }
 
-const ZONE_HINT: Record<GradeZoneId, string> = {
-  shadows: 'The darker half of the frame. Where a film stock usually shows its cast.',
-  midtones: 'Everything the other two zones leave behind — skin lives here.',
-  highlights: 'The brighter half. Warming this while cooling the shadows is the classic split.',
-  global: 'On top of all three, everywhere, whatever the brightness.',
-}
+/** What the panel is showing: all three wheels at once, or one zone large. */
+type View = 'three' | GradeZoneId
+
+const VIEWS: View[] = ['three', 'shadows', 'midtones', 'highlights', 'global']
+const VIEW_TITLE: Record<View, string> = { three: 'All three wheels', ...ZONE_LABEL }
+/** The order the three wheels are laid out in: midtones above, as Lightroom has them. */
+const THREE: GradeZoneId[] = ['midtones', 'shadows', 'highlights']
 
 /**
- * Swatch for the zone button: the zone's own hue at its own saturation, so a
- * glance at the row says which zones are carrying a tint and roughly what.
+ * Colour grading, laid out as Lightroom's panel is.
+ *
+ * The model underneath was always Lightroom's — three zones and a global one,
+ * each a hue, a saturation and a luminance, with a balance and a blending —
+ * and its presets import into it. What it lacked was the face: somebody
+ * coming from Lightroom looks for three wheels and drags a point, and three
+ * sliders a zone, one zone at a time, is a different instrument. So this is
+ * that panel: the Adjust row to choose between all three wheels and one zone
+ * large, a luminance slider and a hold-to-hide eye under each wheel, and
+ * Blending and Balance beneath.
  */
-function swatch(hue: number, sat: number): string {
-  return sat <= 0 ? 'transparent' : `hsl(${hue} ${Math.round(40 + sat * 0.5)}% 55%)`
-}
-
 export function ColorGradeTool() {
-  const edits = useEditor((s) => s.edits)
+  const grade = useEditor((s) => s.edits.colorGrade)
   const update = useEditor((s) => s.update)
-  const [zone, setZone] = useState<GradeZoneId>('shadows')
+  const setPeek = useEditor((s) => s.setGradePeek)
+  const [view, setView] = useState<View>('three')
 
-  const grade = edits.colorGrade
-  const value = grade[zone]
-
-  const set = (patch: Partial<typeof value>, key: string) => {
-    update({ colorGrade: { ...grade, [zone]: { ...value, ...patch } } }, `${key}-${zone}`)
+  const set = (zone: GradeZoneId, patch: Partial<GradeZone>, key: string) => {
+    update({ colorGrade: { ...grade, [zone]: { ...grade[zone], ...patch } } }, `${key}-${zone}`)
   }
 
-  const touched = (z: GradeZoneId) => grade[z].sat !== 0 || grade[z].lum !== 0
+  const wheel = (zone: GradeZoneId) => (
+    <ColorWheel
+      label={ZONE_LABEL[zone]}
+      value={grade[zone]}
+      onChange={(v) => set(zone, v, 'grade-wheel')}
+      onReset={() => set(zone, { hue: 0, sat: 0 }, 'grade-wheel-reset')}
+    />
+  )
+
+  /** Held down, the photo is shown without this zone. Nothing is changed by looking. */
+  const eye = (zone: GradeZoneId) => (
+    <button
+      className="grade-eye"
+      disabled={!zoneTouched(grade, zone)}
+      title={`Hold to see the photo without the ${ZONE_LABEL[zone].toLowerCase()} grade`}
+      aria-label={`Hold to see the photo without the ${ZONE_LABEL[zone].toLowerCase()} grade`}
+      onPointerDown={() => setPeek(zone)}
+      onPointerUp={() => setPeek(null)}
+      onPointerLeave={() => setPeek(null)}
+      onPointerCancel={() => setPeek(null)}
+      onBlur={() => setPeek(null)}
+      onKeyDown={(event) => {
+        if (event.key === ' ' || event.key === 'Enter') setPeek(zone)
+      }}
+      onKeyUp={() => setPeek(null)}
+    >
+      <IconEye size={14} />
+    </button>
+  )
 
   return (
     <div className="tool">
-      <div className="tool__columns">
-        <section className="tool__group">
-          <header className="tool__group-head">
-            <span>Zone</span>
-            <button
-              className="link-button"
-              disabled={!touched(zone)}
-              onClick={() =>
-                update(
-                  { colorGrade: { ...grade, [zone]: { hue: 0, sat: 0, lum: 0 } } },
-                  `grade-reset-${zone}`,
-                )
-              }
-            >
-              Reset {ZONE_LABEL[zone].toLowerCase()}
-            </button>
-          </header>
+      <div className="grade-adjust" role="radiogroup" aria-label="Adjust">
+        <span className="grade-adjust__label">Adjust</span>
+        {VIEWS.map((v) => (
+          <button
+            key={v}
+            className="grade-adjust__view"
+            role="radio"
+            aria-checked={view === v}
+            aria-label={VIEW_TITLE[v]}
+            title={VIEW_TITLE[v]}
+            data-active={view === v || undefined}
+            // The mark under a zone's button: that zone is doing something.
+            data-touched={(v !== 'three' && zoneTouched(grade, v)) || undefined}
+            onClick={() => setView(v)}
+          >
+            <span className="grade-adjust__icon" data-view={v} aria-hidden />
+          </button>
+        ))}
+      </div>
 
-          <div className="grade-zones">
-            {GRADE_ZONES.map((z) => (
-              <button
-                key={z}
-                className="grade-zone"
-                data-active={zone === z || undefined}
-                data-touched={touched(z) || undefined}
-                onClick={() => setZone(z)}
-                aria-pressed={zone === z}
-              >
-                <span
-                  className="grade-zone__dot"
-                  style={{ background: swatch(grade[z].hue, grade[z].sat) }}
-                  aria-hidden
-                />
-                {ZONE_LABEL[z]}
+      {view === 'three' ? (
+        <div className="grade-wheels">
+          {THREE.map((zone) => (
+            <section key={zone} className="grade-wheels__zone" data-zone={zone}>
+              <button className="grade-wheels__name" onClick={() => setView(zone)} title={`Show ${ZONE_LABEL[zone].toLowerCase()} large`}>
+                {ZONE_LABEL[zone]}
               </button>
-            ))}
-          </div>
-
-          <p className="tool__hint">{ZONE_HINT[zone]}</p>
-        </section>
-
-        <section className="tool__group">
+              {wheel(zone)}
+              <div className="grade-lum">
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={grade[zone].lum}
+                  aria-label={`${ZONE_LABEL[zone]} luminance`}
+                  title={`Luminance ${grade[zone].lum > 0 ? '+' : ''}${grade[zone].lum} · double-click to reset`}
+                  onChange={(event) => set(zone, { lum: Number(event.target.value) }, 'grade-lum')}
+                  onDoubleClick={() => set(zone, { lum: 0 }, 'grade-lum')}
+                />
+                {eye(zone)}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <section className="tool__group grade-single">
           <header className="tool__group-head">
-            <span className="mono">{ZONE_LABEL[zone].toLowerCase()}</span>
+            <span>{ZONE_LABEL[view]}</span>
+            {eye(view)}
           </header>
-
-          {/*
-            Hue is a full turn and wraps, so it has no neutral in the way the
-            other sliders do — it paints nothing until saturation is up, which
-            is why the track is shown but the value only bites above zero sat.
-          */}
+          {wheel(view)}
           <Slider
             label="Hue"
-            value={value.hue}
+            value={grade[view].hue}
             min={0}
             max={360}
-            onChange={(v) => set({ hue: v }, 'grade-hue')}
+            origin={0}
+            format={(v) => formatPlain(v)}
+            onChange={(v) => set(view, { hue: v }, 'grade-hue')}
           />
           <Slider
             label="Saturation"
-            value={value.sat}
+            value={grade[view].sat}
             min={0}
             max={100}
-            onChange={(v) => set({ sat: v }, 'grade-sat')}
+            origin={0}
+            format={(v) => formatPlain(v)}
+            onChange={(v) => set(view, { sat: v }, 'grade-sat')}
           />
           <Slider
             label="Luminance"
-            value={value.lum}
+            value={grade[view].lum}
             min={-100}
             max={100}
-            onChange={(v) => set({ lum: v }, 'grade-lum')}
+            onChange={(v) => set(view, { lum: v }, 'grade-lum')}
           />
         </section>
-      </div>
+      )}
 
       <div className="tool__footer-row">
-        <Slider
-          label="Balance"
-          value={grade.balance}
-          min={-100}
-          max={100}
-          onChange={(v) => update({ colorGrade: { ...grade, balance: v } }, 'grade-balance')}
-        />
         <Slider
           label="Blending"
           value={grade.blending}
@@ -131,6 +162,13 @@ export function ColorGradeTool() {
           max={100}
           resetTo={50}
           onChange={(v) => update({ colorGrade: { ...grade, blending: v } }, 'grade-blending')}
+        />
+        <Slider
+          label="Balance"
+          value={grade.balance}
+          min={-100}
+          max={100}
+          onChange={(v) => update({ colorGrade: { ...grade, balance: v } }, 'grade-balance')}
         />
       </div>
     </div>
