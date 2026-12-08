@@ -2,6 +2,7 @@ import { Renderer } from '../editor/gpu/renderer'
 import type { EditState, ImageMeta } from '../editor/edit-stack/types'
 import { developSource } from './develop'
 import { prepareUpscale, type PreparedUpscale } from '../upscale/inline'
+import { denoiseForExport, denoiseFrameKey } from '../denoise/inline'
 import { exportFilename, renderToBlob, type ExportSettings, exportLayoutFor } from './export'
 import type { OpenedFile } from './file-system'
 
@@ -153,11 +154,22 @@ export async function runBatchExport(request: BatchRequest): Promise<BatchResult
           const decoded = await developSource(item.file.file, item.edits.raw)
           bitmap = decoded.bitmap
 
+          // The denoise first, as in the editor: everything after it reads
+          // the cleaned picture.
+          if (item.edits.aiDenoise > 0) {
+            onProgress({ frameId: item.frameId, status: 'working', stage: 'Denoising' })
+            const clean = await denoiseForExport(bitmap, item.edits, (fraction) =>
+              onProgress({ frameId: item.frameId, status: 'working', stage: `Denoising ${Math.round(fraction * 100)}%` }),
+            )
+            bitmap.close()
+            bitmap = clean
+          }
+
           // The upscaled view, built here as the viewport would have built
           // it: the crop's region, heals in, through the model.
           if (item.edits.upscale > 1) {
             onProgress({ frameId: item.frameId, status: 'working', stage: 'Upscaling' })
-            prepared = await prepareUpscale(bitmap, decoded.meta, item.edits, item.frameId, (fraction) =>
+            prepared = await prepareUpscale(bitmap, decoded.meta, item.edits, denoiseFrameKey(item.frameId, item.edits), (fraction) =>
               onProgress({ frameId: item.frameId, status: 'working', stage: `Upscaling ${Math.round(fraction * 100)}%` }),
             )
           }

@@ -131,6 +131,13 @@ export class Renderer {
   private rtRead: RenderTarget
 
   private imageTexture: WebGLTexture | null = null
+  /**
+   * What the before view draws when the image texture is not the picture as
+   * it was shot — it holds the AI-denoised mix, which is an edit like any
+   * other and has to be on the after side of a compare only. Null when the
+   * image texture is the original, which is nearly always.
+   */
+  private beforeTexture: WebGLTexture | null = null
   private curveTexture: WebGLTexture
   private lutTexture: WebGLTexture | null = null
   private subjectTexture: WebGLTexture | null = null
@@ -270,10 +277,39 @@ export class Renderer {
     this.retouchTexture = null
     this.retouchKey = ''
 
+    // Described the picture that was here.
+    if (this.beforeTexture) gl.deleteTexture(this.beforeTexture)
+    this.beforeTexture = null
+
     const upright = view?.upright ?? uprightSize(source.width, source.height, orientation)
     this.uprightWidth = upright.width
     this.uprightHeight = upright.height
     this.region = view?.region ?? null
+  }
+
+  /**
+   * The picture as shot, for the before view, when `setImage` was handed
+   * something else. The same picture in the same orientation; its size is
+   * free. Call after `setImage`, which clears it.
+   */
+  setBefore(source: ImageBitmap | HTMLImageElement | HTMLCanvasElement | null) {
+    const gl = this.gl
+    if (this.beforeTexture) gl.deleteTexture(this.beforeTexture)
+    this.beforeTexture = null
+    if (!source) return
+
+    const tex = gl.createTexture()
+    if (!tex) throw new Error('WebGL: could not allocate the before texture')
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT)
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    this.beforeTexture = tex
   }
 
   setLut(lut: Lut3D | null) {
@@ -531,7 +567,8 @@ export class Renderer {
     // The before view and a shut retouch eye both hand in no strokes, and see
     // the picture as it was shot.
     const retouched = edits.retouch.some((s) => s.enabled) && this.retouchTexture
-    this.bindTexture(0, gl.TEXTURE_2D, retouched ? this.retouchTexture : this.imageTexture)
+    const before = this.renderingBefore ? this.beforeTexture : null
+    this.bindTexture(0, gl.TEXTURE_2D, before ?? (retouched ? this.retouchTexture : this.imageTexture))
     this.bindTexture(1, gl.TEXTURE_2D, this.curveTexture)
     this.bindTexture(2, gl.TEXTURE_3D, this.lutTexture)
     this.colorU.i('uImage', 0)
@@ -1124,6 +1161,7 @@ export class Renderer {
       gl.deleteProgram(p)
     }
     if (this.imageTexture) gl.deleteTexture(this.imageTexture)
+    if (this.beforeTexture) gl.deleteTexture(this.beforeTexture)
     if (this.lutTexture) gl.deleteTexture(this.lutTexture)
     if (this.subjectTexture) gl.deleteTexture(this.subjectTexture)
     if (this.retouchTexture) gl.deleteTexture(this.retouchTexture)

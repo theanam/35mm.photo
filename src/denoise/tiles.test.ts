@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { OVERLAP, TILE, denoisedName, padTo16, ramp, tileStarts } from './tiles'
+import { OVERLAP, TILE, padTo16, ramp, tileStarts } from './tiles'
 
 describe('denoise tiles', () => {
   it('covers the picture end to end with at least the overlap between neighbours', () => {
@@ -28,9 +28,5 @@ describe('denoise tiles', () => {
     expect(padTo16(512)).toBe(512)
     expect(padTo16(500)).toBe(512)
     expect(padTo16(17)).toBe(32)
-  })
-
-  it('names the result after the photo', () => {
-    expect(denoisedName('IMG_0412.CR3')).toBe('IMG_0412-denoised.png')
   })
 })

@@ -72,7 +72,7 @@ const FIELDS: Record<SyncGroup, (keyof EditState)[]> = {
   mixer: ['hsl'],
   grade: ['colorGrade'],
   optics: ['perspective', 'lens'],
-  detail: ['clarity', 'texture', 'dehaze', 'sharpen', 'denoiseLuma', 'denoiseChroma'],
+  detail: ['clarity', 'texture', 'dehaze', 'sharpen', 'denoiseLuma', 'denoiseChroma', 'aiDenoise'],
   finish: ['halation', 'glow', 'grain', 'grainSize', 'vignette', 'frame'],
   look: ['look'],
   raw: ['raw'],

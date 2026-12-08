@@ -38,9 +38,3 @@ export function ramp(length: number, first: boolean, last: boolean, overlap = OV
   }
   return out
 }
-
-/** `IMG_0412.CR3` denoised is `IMG_0412-denoised.png`. */
-export function denoisedName(name: string): string {
-  const dot = name.lastIndexOf('.')
-  return `${dot > 0 ? name.slice(0, dot) : name}-denoised.png`
-}

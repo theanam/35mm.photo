@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { factorsFor } from '../upscale/tiles'
 import { upscaleBackend } from '../upscale/upscale'
+import type { Borrowed } from '../denoise/inline'
 import { useEditor, useRenderEdits } from '../editor/edit-stack/store'
 import {
   canOverwriteOriginal,
@@ -139,17 +140,19 @@ export function ExportDialog() {
 
   const run = async (overwrite: boolean) => {
     setBusy('Preparing')
+    let borrowed: Borrowed | null = null
     try {
       // A photo restored from the develop cache holds preview pixels only, so
       // what gets written is always developed from the raw rather than from
       // whatever was convenient to keep.
-      const source = photo.sourceIsPreview
-        ? await useEditor.getState().ensureFullSource()
-        : photo.source
-      if (!source) {
+      // And always through the denoise when one is set: the model's picture,
+      // mixed as the slider says, is what every later stage is drawn from.
+      borrowed = await useEditor.getState().borrowSource(edits)
+      if (!borrowed) {
         setBusy(null)
         return
       }
+      const source = borrowed.bitmap
 
       // The upscaled view, built if it is not already — the file is drawn
       // from it, as the viewport was.
@@ -189,6 +192,7 @@ export function ExportDialog() {
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Export failed', 'error')
     } finally {
+      borrowed?.release()
       setBusy(null)
     }
   }

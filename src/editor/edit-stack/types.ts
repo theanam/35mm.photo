@@ -461,6 +461,12 @@ export interface EditState {
   sharpen: number // 0..100
   denoiseLuma: number // 0..100
   denoiseChroma: number // 0..100
+  /**
+   * Learned denoising, the first stage of the stack: how much of the model's
+   * picture replaces the original. The model runs once per picture and the
+   * rest is a mix — see `denoise/inline.ts`.
+   */
+  aiDenoise: number // 0..100
 
   /* Finishing */
   /** Warm bloom of bright areas into their surroundings, as film does. */

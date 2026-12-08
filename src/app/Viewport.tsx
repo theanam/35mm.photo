@@ -17,6 +17,7 @@ import { RetouchOverlay } from './RetouchOverlay'
 import { UpscaleBanner } from './UpscaleBanner'
 import { onFillFallback, retouchPatches } from '../retouch/retouch'
 import { blurCoverage, withLiveStroke } from '../retouch/coverage'
+import { blendDenoised, denoiseFrameKey, denoiseMix } from '../denoise/inline'
 import { GridOverlay } from './GridOverlay'
 import { WhitePickerOverlay } from './WhitePickerOverlay'
 import { isMiddleButton, stageGesture } from './stage-gesture'
@@ -70,6 +71,47 @@ export function Viewport() {
     return { ...photo.meta, width: photo.meta.width * upscaled.factor, height: photo.meta.height * upscaled.factor }
   }, [photo, showUpscaled, upscaled])
   const sheetDragging = useEditor((s) => s.sheetDragging)
+
+  /*
+   * The AI denoise is the first stage: what the renderer is handed as "the
+   * picture" is the original mixed with the model's, by the slider. A mix
+   * between the two is a bitmap made here and closed when it is replaced —
+   * tagged with what it was made from, so that a render between the slider
+   * moving and the new mix landing never reaches for one already closed.
+   */
+  const denoised = photo?.denoised ?? null
+  const denoiseAmount = denoiseMix(edits)
+  const [mixed, setMixed] = useState<{
+    bitmap: ImageBitmap
+    of: ImageBitmap
+    clean: ImageBitmap
+    amount: number
+  } | null>(null)
+  useEffect(() => {
+    if (!photo || !denoised || denoiseAmount === 0 || denoiseAmount === 1) {
+      setMixed(null)
+      return
+    }
+    let bitmap: ImageBitmap
+    try {
+      bitmap = blendDenoised(photo.preview, denoised.preview, denoiseAmount)
+    } catch {
+      setMixed(null)
+      return
+    }
+    setMixed({ bitmap, of: photo.preview, clean: denoised.preview, amount: denoiseAmount })
+    return () => bitmap.close()
+  }, [photo, denoised, denoiseAmount])
+  /** The picture every stage after the denoise reads, at preview size; null while a mix is being made. */
+  const basePreview = !photo
+    ? null
+    : !denoised || denoiseAmount === 0
+      ? photo.preview
+      : denoiseAmount === 1
+        ? denoised.preview
+        : mixed && mixed.of === photo.preview && mixed.clean === denoised.preview && mixed.amount === denoiseAmount
+          ? mixed.bitmap
+          : null
   const activeFrameId = useEditor((s) => s.activeFrameId)
   // Derived coverage maps change without the edit stack changing, so the draw
   // has to be told separately that there is something new to upload.
@@ -93,6 +135,8 @@ export function Viewport() {
   const [lutReady, setLutReady] = useState(0)
   /** Bumped when new retouch patches reach the GPU, which the edit stack cannot say. */
   const [retouchAt, setRetouchAt] = useState(0)
+  /** Bumped when the image texture is replaced, so the frame is drawn again. */
+  const [imageAt, setImageAt] = useState(0)
   const [panning, setPanning] = useState(false)
   /** Space held while cropping: the stage pans and the overlay steps aside, as in Lightroom. */
   const [spaceHeld, setSpaceHeld] = useState(false)
@@ -187,13 +231,19 @@ export function Viewport() {
           region: upscaled.region,
           upright: { width: viewMeta.width, height: viewMeta.height },
         })
+      } else if (basePreview) {
+        renderer.setImage(basePreview, photo.meta.orientation)
+        // The denoise is an edit: the before view shows the picture without it.
+        if (basePreview !== photo.preview) renderer.setBefore(photo.preview)
       } else {
-        renderer.setImage(photo.preview, photo.meta.orientation)
+        // A mix is on its way; what is on screen stays until it lands.
+        return
       }
+      setImageAt((n) => n + 1)
     } catch (err) {
       setGlError(err instanceof Error ? err.message : 'Could not upload the photo to the GPU')
     }
-  }, [photo, showUpscaled, upscaled, viewMeta])
+  }, [photo, showUpscaled, upscaled, viewMeta, basePreview])
 
   /* ── look LUT ── */
 
@@ -315,7 +365,9 @@ export function Viewport() {
     }
 
     let live = true
-    retouchPatches(photo.preview, photo.meta.orientation, strokes, activeFrameId, smartFill)
+    // Healed from the pixels in front of the strokes, which the denoise changes.
+    if (!basePreview) return
+    retouchPatches(basePreview, photo.meta.orientation, strokes, denoiseFrameKey(activeFrameId, edits), smartFill)
       .then((result) => {
         if (!live || rendererRef.current !== renderer) return
         renderer.setRetouch(result.patches, result.key)
@@ -329,7 +381,7 @@ export function Viewport() {
     return () => {
       live = false
     }
-  }, [photo, activeFrameId, renderEdits.retouch, smartFill, toast, showUpscaled])
+  }, [photo, activeFrameId, renderEdits.retouch, smartFill, toast, showUpscaled, basePreview, edits.aiDenoise])
 
   // The blur brush, rasterised for the detail pass. Only the strokes decide it,
   // so a slider elsewhere never redraws the map.
@@ -987,7 +1039,7 @@ export function Viewport() {
   }, [
     cssWidth, cssHeight, cssPhotoWidth, cssPhotoHeight, output.width,
     renderEdits, splitCompare, splitAt, cropping,
-    masking, maskOverlay, activeMaskId, activeFrameId, maskMapsAt, lensU, retouchAt, blurMap,
+    masking, maskOverlay, activeMaskId, activeFrameId, maskMapsAt, lensU, retouchAt, imageAt, blurMap,
   ])
 
   useEffect(() => {

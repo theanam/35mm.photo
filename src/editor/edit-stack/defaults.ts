@@ -126,6 +126,7 @@ export function defaultEdits(): EditState {
     sharpen: 0,
     denoiseLuma: 0,
     denoiseChroma: 0,
+    aiDenoise: 0,
 
     halation: 0,
     glow: 0,
