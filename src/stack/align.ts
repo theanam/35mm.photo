@@ -41,7 +41,7 @@ export function luminance(rgba: Uint8ClampedArray, width: number, height: number
   return out
 }
 
-interface Level {
+export interface Level {
   rank: Float32Array
   /** 1 where the pixel says something, 0 where the frame is clipped. */
   valid: Float32Array
@@ -126,7 +126,7 @@ function halve(level: Level): Level {
 /** The coarsest level keeps this much on its long edge. */
 const TOP_EDGE = 48
 
-function buildLevels(base: Level): Level[] {
+export function buildLevels(base: Level): Level[] {
   const levels = [base]
   while (Math.max(levels[levels.length - 1].width, levels[levels.length - 1].height) >= TOP_EDGE * 2) {
     levels.push(halve(levels[levels.length - 1]))
@@ -375,86 +375,4 @@ export function alignFrames(ref: Uint8Array, mov: Uint8Array, width: number, hei
 
   if (!plausible || !(fitted <= asShot * 1.02)) return { transform: IDENTITY, ok: false }
   return { transform: s, ok: true }
-}
-
-/** The same transform for a picture `factor` times the size. */
-export function scaleSimilarity(s: Similarity, factor: number): Similarity {
-  return { a: s.a, b: s.b, tx: s.tx * factor, ty: s.ty * factor }
-}
-
-/**
- * Two steps as one: `first` takes the reference to a frame, `then` takes that
- * frame to the next. A similarity about a shared centre is a complex number
- * and a shift, so this is one multiplication.
- */
-export function composeSimilarity(first: Similarity, then: Similarity): Similarity {
-  return {
-    a: then.a * first.a - then.b * first.b,
-    b: then.a * first.b + then.b * first.a,
-    tx: then.a * first.tx - then.b * first.ty + then.tx,
-    ty: then.b * first.tx + then.a * first.ty + then.ty,
-  }
-}
-
-/**
- * The matrix that draws a frame where the reference has it — the inverse of
- * the similarity — as the six numbers `setTransform` takes.
- */
-export function drawMatrix(
-  s: Similarity,
-  width: number,
-  height: number,
-): [number, number, number, number, number, number] {
-  const cx = width / 2
-  const cy = height / 2
-  const det = s.a * s.a + s.b * s.b
-  const ia = s.a / det
-  const ib = s.b / det
-  // r = S⁻¹·(m − c − t) + c, with S⁻¹ = [ia ib; −ib ia].
-  const ox = cx + s.tx
-  const oy = cy + s.ty
-  return [ia, -ib, ib, ia, cx - (ia * ox + ib * oy), cy - (-ib * ox + ia * oy)]
-}
-
-export interface Rect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-/**
- * The largest upright rectangle every frame covers once drawn in place. A
- * frame that was shifted leaves a strip the others have and it does not, and
- * a stack is only made of what every frame saw.
- */
-export function commonRect(transforms: Similarity[], width: number, height: number): Rect {
-  let left = 0
-  let top = 0
-  let right = width
-  let bottom = height
-
-  for (const s of transforms) {
-    if (isIdentity(s)) continue
-    const [a, b, c, d, e, f] = drawMatrix(s, width, height)
-    const at = (x: number, y: number) => ({ x: a * x + c * y + e, y: b * x + d * y + f })
-    const tl = at(0, 0)
-    const tr = at(width, 0)
-    const bl = at(0, height)
-    const br = at(width, height)
-    // A pixel of margin: the resampling at the very edge reaches outside the frame.
-    left = Math.max(left, Math.max(tl.x, bl.x) + 1)
-    right = Math.min(right, Math.min(tr.x, br.x) - 1)
-    top = Math.max(top, Math.max(tl.y, tr.y) + 1)
-    bottom = Math.min(bottom, Math.min(bl.y, br.y) - 1)
-  }
-
-  const x = Math.ceil(left)
-  const y = Math.ceil(top)
-  return {
-    x,
-    y,
-    width: Math.max(0, Math.floor(right) - x),
-    height: Math.max(0, Math.floor(bottom) - y),
-  }
 }

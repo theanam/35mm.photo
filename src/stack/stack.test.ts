@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IDENTITY, alignFrames, commonRect, composeSimilarity, drawMatrix, type Similarity } from './align'
+import { IDENTITY, alignFrames, type Similarity } from './align'
 import {
   blendBase,
   boxBlur,
@@ -92,49 +92,6 @@ describe('alignFrames', () => {
     // Whatever it decided, it must not be a wild transform.
     expect(Math.hypot(transform.a, transform.b)).toBeGreaterThan(0.8)
     expect(Math.hypot(transform.a, transform.b)).toBeLessThan(1.25)
-  })
-})
-
-describe('drawMatrix and commonRect', () => {
-  it('inverts the similarity', () => {
-    const s: Similarity = { a: 1.02, b: 0.03, tx: 12, ty: -7 }
-    const [a, b, c, d, e, f] = drawMatrix(s, 400, 300)
-    // A reference point, sent to the frame and drawn back.
-    const r = { x: 123, y: 45 }
-    const m = {
-      x: s.a * (r.x - 200) - s.b * (r.y - 150) + 200 + s.tx,
-      y: s.b * (r.x - 200) + s.a * (r.y - 150) + 150 + s.ty,
-    }
-    expect(a * m.x + c * m.y + e).toBeCloseTo(r.x, 6)
-    expect(b * m.x + d * m.y + f).toBeCloseTo(r.y, 6)
-  })
-
-  it('chains two steps into the one that does both', () => {
-    const first: Similarity = { a: 1.01, b: 0.02, tx: 5, ty: -3 }
-    const then: Similarity = { a: 0.99, b: -0.01, tx: -2, ty: 7 }
-    const apply = (s: Similarity, p: { x: number; y: number }) => ({
-      x: s.a * (p.x - 200) - s.b * (p.y - 150) + 200 + s.tx,
-      y: s.b * (p.x - 200) + s.a * (p.y - 150) + 150 + s.ty,
-    })
-    const p = { x: 310, y: 40 }
-    const both = apply(composeSimilarity(first, then), p)
-    const stepwise = apply(then, apply(first, p))
-    expect(both.x).toBeCloseTo(stepwise.x, 9)
-    expect(both.y).toBeCloseTo(stepwise.y, 9)
-  })
-
-  it('keeps the whole frame when nothing moved', () => {
-    expect(commonRect([IDENTITY, IDENTITY], 400, 300)).toEqual({ x: 0, y: 0, width: 400, height: 300 })
-  })
-
-  it('trims what a shifted frame does not cover', () => {
-    // The frame sees the reference's content 10 px right and 4 px up of where
-    // the reference has it, so drawn in place it sits 10 px left and 4 px down.
-    const rect = commonRect([IDENTITY, { a: 1, b: 0, tx: 10, ty: -4 }], 400, 300)
-    expect(rect.x).toBe(0)
-    expect(rect.y).toBe(5)
-    expect(rect.x + rect.width).toBe(389)
-    expect(rect.y + rect.height).toBe(300)
   })
 })
 

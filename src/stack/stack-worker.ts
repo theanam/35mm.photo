@@ -2,17 +2,10 @@
 
 import type { Orientation } from '../io/exif'
 import { applyOrientationTransform } from '../io/orient'
-import {
-  IDENTITY,
-  alignFrames,
-  commonRect,
-  composeSimilarity,
-  drawMatrix,
-  luminance,
-  scaleSimilarity,
-  type Rect,
-  type Similarity,
-} from './align'
+import { luminance } from './align'
+import { IDENTITY3, isIdentity3, multiply, scaleMat3, scaling, translation, type Mat3 } from './homography'
+import { registerFrames } from './register'
+import { commonRect, sourceWindow, warpRgba, type Rect } from './warp'
 import {
   blendBase,
   combineStrip,
@@ -29,11 +22,11 @@ import type { StackMode } from './modes'
  * Stacking, off the main thread.
  *
  * The frames arrive as bitmaps and stay bitmaps: the browser holds their
- * pixels, and this worker only ever reads a strip of each at a time, drawn
- * through a 2D canvas. The canvas does the resampling too — a frame that has
- * to be shifted, turned or scaled to sit over the reference is drawn through
- * that transform — so what comes back from `getImageData` is already in
- * place, and the arithmetic in `fuse.ts` never has to know a frame moved.
+ * pixels, and this worker only ever reads a strip of each at a time, through
+ * a 2D canvas. A frame that has to be moved to sit over the reference is
+ * resampled as it is read (`warp.ts`) — the part of it the strip needs, put
+ * through the matrix registration found — so what `fuse.ts` is handed is
+ * already in place, and its arithmetic never has to know a frame moved.
  */
 
 export interface StackRequest {
@@ -104,18 +97,21 @@ function referenceIndex(mode: StackMode, lumas: Uint8Array[]): number {
   return means[means.length >> 1].index
 }
 
-/** Point a canvas at one window of the reference, at a scale, for one frame. */
-function place(
-  ctx: OffscreenCanvasRenderingContext2D,
-  transform: Similarity,
-  width: number,
-  height: number,
-  originX: number,
-  originY: number,
-  scale: number,
-): void {
-  const [a, b, c, d, e, f] = drawMatrix(transform, width, height)
-  ctx.setTransform(scale * a, scale * b, scale * c, scale * d, scale * (e - originX), scale * (f - originY))
+/** A canvas to read part of a frame through, grown when a larger part is asked for. */
+function reader(): (frame: CanvasImageSource, from: Rect, width: number, height: number) => Uint8ClampedArray {
+  const canvas = new OffscreenCanvas(1, 1)
+  let ctx = context(canvas)
+  return (frame, from, width, height) => {
+    if (canvas.width < width || canvas.height < height) {
+      canvas.width = Math.max(canvas.width, width)
+      canvas.height = Math.max(canvas.height, height)
+      ctx = context(canvas)
+    }
+    // No blending with what the last read left behind.
+    ctx.globalCompositeOperation = 'copy'
+    ctx.drawImage(frame, from.x, from.y, from.width, from.height, 0, 0, width, height)
+    return ctx.getImageData(0, 0, width, height).data
+  }
 }
 
 async function run(request: StackRequest): Promise<void> {
@@ -132,7 +128,8 @@ async function run(request: StackRequest): Promise<void> {
     }
 
     /* ── register ── */
-    let transforms: Similarity[] = frames.map(() => IDENTITY)
+    // Reference → frame, one to a frame, in the pixels of the full picture.
+    let transforms: Mat3[] = frames.map(() => IDENTITY3)
     let unaligned = 0
     if (request.align) {
       report('aligning', 0)
@@ -141,23 +138,23 @@ async function run(request: StackRequest): Promise<void> {
       const sh = Math.max(1, Math.round(height * k))
       const lumas = smallLuma(frames, sw, sh)
       const reference = referenceIndex(mode, lumas)
-      const fit = (from: number, to: number): Similarity => {
-        const { transform, ok } = alignFrames(lumas[from], lumas[to], sw, sh)
+      const fit = (from: number, to: number): Mat3 => {
+        const { transform, ok } = registerFrames(lumas[from], lumas[to], sw, sh)
         if (!ok) unaligned++
         return transform
       }
 
-      const small: Similarity[] = []
+      const small: Mat3[] = []
       for (let index = 0; index < lumas.length; index++) {
-        if (index === reference) small.push(IDENTITY)
+        if (index === reference) small.push(IDENTITY3)
         // A focus bracket is registered frame to frame and the steps chained.
         // Its first and last frames are sharp in different places and have
         // little to agree on; neighbours differ by one small step of the lens.
-        else if (mode === 'focus') small.push(composeSimilarity(small[index - 1], fit(index - 1, index)))
+        else if (mode === 'focus') small.push(multiply(fit(index - 1, index), small[index - 1]))
         else small.push(fit(reference, index))
         report('aligning', (index + 1) / lumas.length)
       }
-      transforms = small.map((s) => scaleSimilarity(s, width / sw))
+      transforms = small.map((s) => scaleMat3(s, width / sw))
     }
 
     const rect: Rect = commonRect(transforms, width, height)
@@ -175,12 +172,19 @@ async function run(request: StackRequest): Promise<void> {
     let base: Float32Array[] = []
     if (fusing) {
       report('merging', 0)
-      const canvas = new OffscreenCanvas(hw, hh)
-      const ctx = context(canvas)
+      // Each frame whole at half size, then put in place from that: the
+      // canvas does the halving, which it does well, and the matrix is
+      // carried to the smaller picture on either side.
+      const readHalf = reader()
+      const fw = (width + 1) >> 1
+      const fh = (height + 1) >> 1
+      const whole = { x: 0, y: 0, width, height }
+      const toHalf = scaling(fw / width, fh / height)
+      const fromHalf = multiply(translation(rect.x, rect.y), scaling(2))
       halves = frames.map((frame, index) => {
-        place(ctx, transforms[index], width, height, rect.x, rect.y, 0.5)
-        ctx.drawImage(frame, 0, 0)
-        const rgba = ctx.getImageData(0, 0, hw, hh).data
+        const half = readHalf(frame, whole, fw, fh)
+        const rgba = new Uint8ClampedArray(hw * hh * 4)
+        warpRgba(rgba, hw, hh, half, fw, fh, multiply(toHalf, multiply(transforms[index], fromHalf)))
         const weight = mode === 'exposure' ? exposureWeights(rgba, hw, hh) : focusEnergy(rgba, hw, hh)
         report('merging', (0.15 * (index + 1)) / frames.length)
         return { rgba, weight }
@@ -195,8 +199,7 @@ async function run(request: StackRequest): Promise<void> {
     /* ── full size, a strip at a time ── */
     const startAt = fusing ? 0.3 : 0
     const rows = Math.max(2, Math.min(h, Math.floor(STRIP_PIXELS / w) & ~1))
-    const stripCanvas = new OffscreenCanvas(w, rows)
-    const stripCtx = context(stripCanvas)
+    const read = reader()
     const output = new OffscreenCanvas(w, h)
     const outputCtx = output.getContext('2d')
     if (!outputCtx) throw new Error('this browser cannot stack photos')
@@ -204,10 +207,19 @@ async function run(request: StackRequest): Promise<void> {
 
     for (let y0 = 0; y0 < h; y0 += rows) {
       const count = Math.min(rows, h - y0)
+      const window = { x: rect.x, y: rect.y + y0, width: w, height: count }
       const strips = frames.map((frame, index) => {
-        place(stripCtx, transforms[index], width, height, rect.x, rect.y + y0, 1)
-        stripCtx.drawImage(frame, 0, 0)
-        return stripCtx.getImageData(0, 0, w, count).data
+        const transform = transforms[index]
+        // A frame that did not move is read straight off.
+        if (isIdentity3(transform)) return read(frame, window, w, count)
+        // Otherwise: the part of it this strip comes from, and the strip
+        // resampled out of that.
+        const from = sourceWindow(transform, window, width, height)
+        const source = read(frame, from, from.width, from.height)
+        const strip = new Uint8ClampedArray(w * count * 4)
+        const place = multiply(translation(-from.x, -from.y), multiply(transform, translation(window.x, window.y)))
+        warpRgba(strip, w, count, source, from.width, from.height, place)
+        return strip
       })
 
       const out = new ImageData(w, count)
