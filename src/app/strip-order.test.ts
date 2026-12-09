@@ -77,3 +77,24 @@ describe('ordering the strip', () => {
     void DAY
   })
 })
+
+describe('sorting by rating', () => {
+  const rated: Frame[] = [
+    frame('a.jpg', { shotAt: noon(1) }, { rating: 2 }),
+    frame('b.jpg', { shotAt: noon(2) }, { rating: 5, flag: 'reject' }),
+    frame('c.jpg', { shotAt: noon(3) }),
+    frame('d.jpg', { shotAt: noon(4) }, { rating: 5, flag: 'pick' }),
+    frame('e.jpg', { shotAt: noon(5) }, { rating: 5 }),
+  ]
+
+  it('puts the most stars first, and the unrated last', () => {
+    const [only] = orderFrames(rated, { sort: 'rating', descending: false, group: 'none' })
+    expect(names(only.frames)).toEqual(['d.jpg', 'e.jpg', 'b.jpg', 'a.jpg', 'c.jpg'])
+  })
+
+  it('puts a pick ahead of an unflagged photo and a reject behind it, at the same rating', () => {
+    const [only] = orderFrames(rated, { sort: 'rating', descending: false, group: 'none' })
+    const fives = names(only.frames).slice(0, 3)
+    expect(fives).toEqual(['d.jpg', 'e.jpg', 'b.jpg'])
+  })
+})

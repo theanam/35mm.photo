@@ -84,6 +84,7 @@ import type { HistogramData } from '../histogram'
 import { guideTurns, loadCropGuide, saveCropGuide, type CropGuide } from './crop-guides'
 import * as db from '../../storage/indexeddb'
 import { tourSeen } from '../../app/tour/preference'
+import { applyMark, type MarkChange } from '../../app/marks'
 
 export interface Toast {
   id: string
@@ -349,6 +350,8 @@ interface EditorState {
   exportSelection: (ids?: string[]) => Promise<void>
   /** Take photos out of the filmstrip. The files and their saved edits stay. */
   removeFrames: (ids: string[]) => void
+  /** Star or flag photos. Not an edit: nothing here reaches the undo list. */
+  setMarks: (ids: string[], change: MarkChange) => void
   cancelBatchExport: () => void
   closePhoto: () => void
   /** Record that the open photo's edits have been written to a sidecar. */
@@ -682,6 +685,9 @@ export const useEditor = create<EditorState>((set, get) => ({
     }
 
     set({ frames: merged, selection: get().selection.filter((id) => merged.some((f) => f.id === id)) })
+    // Stars and flags from earlier visits. Not awaited: the first photo should
+    // not wait on them, and they land on the strip a moment after it draws.
+    void restoreMarks(set, get)
     await get().selectFrame(added[0].id)
 
     // Thumbnails for the rest of the strip, after the first photo is up.
@@ -873,6 +879,23 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   clearSelection() {
     set({ selection: [], selectionAnchor: null })
+  },
+
+  setMarks(ids, change) {
+    const targets = new Set(ids)
+    if (!targets.size) return
+    set({
+      frames: get().frames.map((frame) => {
+        if (!targets.has(frame.id)) return frame
+        const marks = applyMark(frame, change)
+        if (marks.rating === frame.rating && marks.flag === frame.flag) return frame
+        // Filed as it is made. A mark is one small record, and a cull is a
+        // few hundred of them made a second apart; there is nothing to batch.
+        void db.saveMark(frame.id, marks)
+        const { rating: _rating, flag: _flag, ...rest } = frame
+        return { ...rest, ...marks }
+      }),
+    })
   },
 
   async syncToSelection(groups) {
@@ -2501,6 +2524,41 @@ let thumbWorker: Promise<void> | null = null
  */
 export function setThumbnailOrder(ids: string[]) {
   thumbRank = new Map(ids.map((id, i) => [id, i]))
+}
+
+/** The ids in the strip as it is drawn now: filtered, sorted and grouped. */
+let stripOrder: string[] = []
+
+/**
+ * Tell the store what the strip is showing, in order. The arrow keys and
+ * "mark and move on" step along this, not along the order files were dropped
+ * in, which matches nothing on screen once the strip is sorted or filtered.
+ */
+export function setStripOrder(ids: string[]) {
+  stripOrder = ids
+}
+
+export function getStripOrder(): string[] {
+  return stripOrder
+}
+
+/**
+ * Put the marks on file back onto the strip. A photo marked while this was
+ * reading keeps what it was just given.
+ */
+async function restoreMarks(set: Setter, get: Getter) {
+  const before = new Map(get().frames.map((f) => [f.id, f]))
+  const stored = await db.loadMarks()
+  if (!stored.size) return
+  set({
+    frames: get().frames.map((frame) => {
+      const mark = stored.get(frame.id)
+      const was = before.get(frame.id)
+      if (!mark || !was || was.rating !== frame.rating || was.flag !== frame.flag) return frame
+      if (mark.rating === frame.rating && mark.flag === frame.flag) return frame
+      return { ...frame, ...applyMark(frame, { rating: mark.rating ?? 0, flag: mark.flag ?? null }) }
+    }),
+  })
 }
 
 /** Put a photo still waiting for its thumbnail at the front of the line. */

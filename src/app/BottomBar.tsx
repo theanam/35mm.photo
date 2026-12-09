@@ -3,6 +3,7 @@ import { exportLayoutFor } from '../io/export'
 import { IconCamera, IconLens, IconMinus, IconPlus, IconSparkle, IconSplit } from './ui/icons'
 import { SCENE_LABEL } from '../editor/auto-look/scene'
 import { GRID_DENSITIES } from '../editor/edit-stack/grid'
+import { MarkControls } from './MarkControls'
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.66, 1, 1.5, 2, 3, 4]
 
@@ -82,6 +83,8 @@ export function BottomBar({ scale, fitScale }: { scale: number; fitScale: number
           ))}
         </select>
       </label>
+
+      <MarkControls />
 
       {/* What the photo was shot with, beside the photo rather than a dialog
           away. The whole thing is the handle for the rest of the metadata. */}

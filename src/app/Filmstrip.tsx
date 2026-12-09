@@ -1,8 +1,22 @@
 import { workingFrameId } from './working-frame'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { prioritizeThumbnail, setThumbnailOrder, useEditor } from '../editor/edit-stack/store'
+import { prioritizeThumbnail, setStripOrder, setThumbnailOrder, useEditor } from '../editor/edit-stack/store'
 import { pickFiles } from '../io/file-system'
-import { IconCross, IconSearch, MarkEdited } from './ui/icons'
+import { IconCross, IconFlag, IconReject, IconSearch, IconStar, MarkEdited } from './ui/icons'
+import {
+  FLAG_FILTER_LABEL,
+  MAX_RATING,
+  NO_MARK_FILTER,
+  countFlag,
+  describeMarks,
+  describeRating,
+  isMarkFiltering,
+  isMarked,
+  passesMarks,
+  toggleFlagFilter,
+  type FlagFilter,
+  type MarkFilter,
+} from './marks'
 import { FrameTip } from './FrameTip'
 import type { Frame } from '../editor/edit-stack/types'
 import {
@@ -47,6 +61,7 @@ export function Filmstrip() {
   const removeFrames = useEditor((s) => s.removeFrames)
   const [filter, setFilter] = useState<Filter>('all')
   const [editedOnly, setEditedOnly] = useState(false)
+  const [marks, setMarkFilter] = useState<MarkFilter>(NO_MARK_FILTER)
   const [menuOpen, setMenuOpen] = useState(false)
   const [orderOpen, setOrderOpen] = useState(false)
   const [order, setOrder] = useState<StripOrder>(loadStripOrder)
@@ -129,11 +144,19 @@ export function Filmstrip() {
     return () => clearTimeout(timer)
   }, [selectedOne, activeFrameId, selectFrame])
 
+  // The same for stars and flags: with none left on any photo, a filter on
+  // them could only ever show an empty strip.
+  const anyMarked = frames.some(isMarked)
+  useEffect(() => {
+    if (!anyMarked) setMarkFilter(NO_MARK_FILTER)
+  }, [anyMarked])
+
   const active: Filter = mixed ? filter : 'all'
   const byType = active === 'raw' ? raw : active === 'rendered' ? rendered : frames
   // Composed with the type tabs rather than replacing them, so "only the raws I
   // have edited" is a thing you can ask for.
-  const edited = editedOnly ? byType.filter((f) => (f.editCount ?? 0) > 0) : byType
+  const editedShown = editedOnly ? byType.filter((f) => (f.editCount ?? 0) > 0) : byType
+  const edited = isMarkFiltering(marks) ? editedShown.filter((f) => passesMarks(f, marks)) : editedShown
   const needle = query.trim().toLocaleLowerCase()
   const shown = needle ? edited.filter((f) => f.meta.name.toLocaleLowerCase().includes(needle)) : edited
   // In the order and under the headings asked for. `visible` is the flat
@@ -146,6 +169,7 @@ export function Filmstrip() {
   useEffect(() => {
     const shownIds = new Set(visible.map((f) => f.id))
     setThumbnailOrder([...visible.map((f) => f.id), ...frames.filter((f) => !shownIds.has(f.id)).map((f) => f.id)])
+    setStripOrder(visible.map((f) => f.id))
   }, [visible, frames])
 
   // Picking the current sort again flips its direction; the arrow beside it in
@@ -280,7 +304,7 @@ export function Filmstrip() {
               <button
                 className="filmstrip__add"
                 data-active={
-                  !isDefaultOrder(order) || active !== 'all' || editedOnly || undefined
+!isDefaultOrder(order) || active !== 'all' || editedOnly || isMarkFiltering(marks) || undefined
                 }
                 onClick={() => setOrderOpen((v) => !v)}
                 data-menu-toggle
@@ -371,6 +395,44 @@ export function Filmstrip() {
                     </button>
                   </>
                 )}
+                {/* Lightroom's filter bar, in the menu: any of the three flag
+                    states, and "this many stars or more". They stay open
+                    behind a click, since a cull sets two or three at once. */}
+                {anyMarked && (
+                  <>
+                    <div className="menu__heading">Flag</div>
+                    {(Object.keys(FLAG_FILTER_LABEL) as FlagFilter[]).map((flag) => (
+                      <button
+                        key={flag}
+                        className="menu__item"
+                        role="menuitemcheckbox"
+                        aria-checked={marks.flags.includes(flag)}
+                        data-active={marks.flags.includes(flag) || undefined}
+                        onClick={() => setMarkFilter((m) => toggleFlagFilter(m, flag))}
+                      >
+                        {FLAG_FILTER_LABEL[flag]}
+                        <span className="mono">{countFlag(frames, flag)}</span>
+                      </button>
+                    ))}
+                    <div className="menu__heading">Rating, at least</div>
+                    <div className="menu__stars" role="radiogroup" aria-label="Show photos rated at least">
+                      {Array.from({ length: MAX_RATING }, (_, i) => i + 1).map((star) => (
+                        <button
+                          key={star}
+                          className="menu__star"
+                          role="radio"
+                          aria-checked={marks.minRating === star}
+                          data-on={star <= marks.minRating || undefined}
+                          onClick={() => setMarkFilter((m) => ({ ...m, minRating: m.minRating === star ? 0 : star }))}
+                          title={marks.minRating === star ? 'Show every rating' : `${describeRating(star)} or more`}
+                          aria-label={`${describeRating(star)} or more`}
+                        >
+                          <IconStar size={15} lit={star <= marks.minRating} />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </>
@@ -420,6 +482,7 @@ export function Filmstrip() {
               data-selected={selection.includes(frame.id) || undefined}
               data-batch={batch.statuses[frame.id] || undefined}
               data-error={Boolean(frame.error) || undefined}
+              data-flag={frame.flag}
               aria-busy={(!frame.thumbUrl && !frame.error) || working === frame.id || undefined}
               onPointerEnter={(event) => hoverFrame(frame.id, event)}
               onPointerLeave={hideTip}
@@ -452,6 +515,15 @@ export function Filmstrip() {
                 {frame.meta.ext === 'jpeg' ? 'JPG' : frame.meta.ext.toUpperCase()}
               </span>
               {frame.error && <span className="thumb__badge">!</span>}
+              {!frame.error && isMarked(frame) && (
+                <span className="thumb__marks" aria-hidden>
+                  {frame.flag === 'pick' && <IconFlag size={10} lit />}
+                  {frame.flag === 'reject' && <IconReject size={10} />}
+                  {Array.from({ length: frame.rating ?? 0 }, (_, i) => (
+                    <IconStar key={i} size={9} />
+                  ))}
+                </span>
+              )}
               {!frame.error && frame.unsaved && (
                 <span className="thumb__edited">
                   <MarkEdited />
@@ -460,6 +532,7 @@ export function Filmstrip() {
               <span className="visually-hidden">
                 {frame.meta.name}
                 {frame.unsaved ? ` — ${frame.editCount} unsaved edits` : ''}
+                {isMarked(frame) ? ` — ${describeMarks(frame)}` : ''}
               </span>
             </button>
 
@@ -477,7 +550,7 @@ export function Filmstrip() {
           </Fragment>
         ))}
 
-        {frames.length > 0 && needle && visible.length === 0 && (
+        {frames.length > 0 && visible.length === 0 && (needle || isMarkFiltering(marks)) && (
           <li className="filmstrip__none">No match</li>
         )}
 

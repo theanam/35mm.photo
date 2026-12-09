@@ -425,3 +425,33 @@ export const IconChevron = ({ size = 16 }: Props) => (
     <path d="M4.6 6.4 8 9.8l3.4-3.4" />
   </svg>
 )
+
+/** A star, lit or not. Filled rather than stroked: at 9px on a thumbnail a
+    stroked star is a smudge. */
+export const IconStar = ({ size = 16, lit = true }: Props & { lit?: boolean }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+    <path
+      d="M8 1.6l1.95 4.1 4.45.6-3.25 3.1.8 4.45L8 11.7l-3.95 2.15.8-4.45L1.6 6.3l4.45-.6L8 1.6Z"
+      fill={lit ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth={lit ? 0.6 : 1.2}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** A flag on its pole: a pick when raised and filled, a reject when crossed. */
+export const IconFlag = ({ size = 16, lit = false }: Props & { lit?: boolean }) => (
+  <svg {...base(size)}>
+    <path d="M3.5 14.2V2" />
+    <path d="M3.5 2.6h8.6l-2 2.9 2 2.9H3.5" fill={lit ? 'currentColor' : 'none'} />
+  </svg>
+)
+
+export const IconReject = ({ size = 16 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M3.5 14.2V2" />
+    <path d="M3.5 2.6h8.6l-2 2.9 2 2.9H3.5" />
+    <path d="M9.6 10.6l3.6 3.6M13.2 10.6l-3.6 3.6" />
+  </svg>
+)

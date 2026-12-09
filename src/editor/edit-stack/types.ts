@@ -537,6 +537,9 @@ export interface ImageMeta {
   focal35?: number
 }
 
+/** Lightroom's two flags. Unflagged is the absence of one. */
+export type FrameFlag = 'pick' | 'reject'
+
 /** One entry in the filmstrip — a file the user opened or dropped. */
 export interface Frame {
   id: string
@@ -562,4 +565,11 @@ export interface Frame {
   savedAs?: string
   /** Set when the file could not be decoded in this browser. */
   error?: string
+  /**
+   * Stars, 1..5, and a pick or reject flag. Said about the photo rather than
+   * done to it: neither is in the edit stack or on the undo list, and neither
+   * makes a photo count as edited.
+   */
+  rating?: number
+  flag?: FrameFlag
 }

@@ -121,6 +121,10 @@ export function AboutDialog() {
                 before and after.
               </li>
               <li>
+                Rate with <kbd>1</kbd>–<kbd>5</kbd>, flag with <kbd>P</kbd> and <kbd>X</kbd>, as in
+                Lightroom; hold <kbd>⇧</kbd> to move on to the next photo.
+              </li>
+              <li>
                 Drop a <code>.cube</code>, <code>.xmp</code> or <code>.lrtemplate</code> to add
                 your own looks and presets.
               </li>

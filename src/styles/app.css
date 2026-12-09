@@ -674,6 +674,75 @@
   pointer-events: none;
 }
 .thumb__type[data-raw] { color: var(--text); }
+/* Stars and a flag, bottom left where the eye lands on a strip read top to
+   bottom. A reject is dimmed as well as flagged, as Lightroom dims it: the
+   point of rejecting is to stop looking at it. */
+.thumb__marks {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(11, 10, 8, 0.72);
+  color: var(--accent);
+  line-height: 0;
+}
+.thumb__marks svg:first-child:not(:only-child) { margin-right: 2px; }
+.thumb[data-flag='pick'] .thumb__marks svg:first-child { color: var(--text); }
+.thumb[data-flag='reject'] .thumb__marks svg:first-child { color: #e8b6ae; }
+.thumb[data-flag='reject'] img { opacity: 0.38; }
+
+/* Under the photo: two flags, then five stars. */
+.marks { display: flex; align-items: center; gap: 2px; }
+.marks__stars { display: flex; align-items: center; margin-left: 6px; }
+.marks__flag,
+.marks__star {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.marks__star { width: 20px; }
+.marks__flag:hover,
+.marks__star:hover { color: var(--text); }
+.marks__flag[data-on] { color: var(--text); }
+.marks__flag--reject[data-on] { color: #e8b6ae; }
+.marks__star[data-on] { color: var(--accent); }
+/* Hovering the third star lights the first three, which is what a click does. */
+.marks__stars:hover .marks__star { color: var(--accent); }
+.marks__stars .marks__star:hover ~ .marks__star { color: var(--text-dim); }
+@media (max-width: 1100px) {
+  .bottombar:has(.marks) .bottombar__shot,
+  .bottombar:has(.marks) .bottombar__scene { display: none; }
+}
+
+/* The rating filter: five stars across the menu's whole width. */
+.menu__stars { display: flex; padding: 2px 6px 6px; }
+.menu__star {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.menu__star:hover { background: var(--bg-hover, rgba(242, 234, 220, 0.06)); color: var(--text); }
+.menu__star[data-on] { color: var(--accent); }
+
 .thumb--empty { border-style: dashed; background: none; cursor: default; list-style: none; }
 
 /* ───────────────────────────── viewport ───────────────────────────── */

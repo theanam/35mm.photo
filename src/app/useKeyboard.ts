@@ -1,11 +1,22 @@
 import { useEffect } from 'react'
-import { useEditor } from '../editor/edit-stack/store'
+import { getStripOrder, useEditor } from '../editor/edit-stack/store'
 import { LOOKS } from '../editor/presets/looks'
 import { pickFiles } from '../io/file-system'
 import { stepBrush } from '../retouch/brush'
 import { displaySize } from '../editor/gpu/transform'
 import { nudgeCrop, swapOrientation, toggleAspectLock } from '../editor/edit-stack/crop-drag'
 import { nextGuide } from '../editor/edit-stack/crop-guides'
+import { markForKey, markTargets, nextInStrip, stepInStrip } from './marks'
+
+/**
+ * The strip as drawn, or the frames as opened when the open photo is not in
+ * it — filtered out, or on a layout that draws no strip.
+ */
+function stripNow(s: { frames: { id: string }[]; activeFrameId: string | null }): string[] {
+  const drawn = getStripOrder()
+  if (s.activeFrameId && drawn.includes(s.activeFrameId)) return drawn
+  return s.frames.map((f) => f.id)
+}
 
 /** Keyboard shortcuts, aimed at the habits a Lightroom user already has. */
 export function useKeyboard() {
@@ -117,6 +128,19 @@ export function useKeyboard() {
         }
       }
 
+      // Stars and flags, on Lightroom's keys. After the crop's, which has
+      // its own use for X while it is open.
+      const mark = markForKey(event)
+      if (mark && s.activeFrameId) {
+        event.preventDefault()
+        s.setMarks(markTargets(s.selection, s.activeFrameId), mark.change)
+        if (mark.advance) {
+          const next = nextInStrip(stripNow(s), s.activeFrameId)
+          if (next) void s.selectFrame(next)
+        }
+        return
+      }
+
       switch (event.key) {
         case '\\':
           event.preventDefault()
@@ -146,19 +170,19 @@ export function useKeyboard() {
         case 'F':
           s.setZoom('fit')
           break
-        case '1':
-          if (event.shiftKey) break
-          s.setZoom(1)
+        case 'z':
+        case 'Z':
+          // Lightroom's zoom key: between the whole photo and its pixels. The
+          // digits it might have had are the star ratings.
+          s.setZoom(s.zoom === 'fit' ? 1 : 'fit')
           break
         case 'ArrowLeft':
         case 'ArrowRight': {
-          // Step through the filmstrip.
-          const index = s.frames.findIndex((f) => f.id === s.activeFrameId)
-          if (index === -1) break
-          const next = index + (event.key === 'ArrowRight' ? 1 : -1)
-          if (next >= 0 && next < s.frames.length) {
+          // Step through the filmstrip, in the order it is drawn.
+          const next = stepInStrip(stripNow(s), s.activeFrameId, event.key === 'ArrowRight' ? 1 : -1)
+          if (next) {
             event.preventDefault()
-            void s.selectFrame(s.frames[next].id)
+            void s.selectFrame(next)
           }
           break
         }

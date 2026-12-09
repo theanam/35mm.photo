@@ -1,4 +1,4 @@
-import type { EditState, FrameState, ImageMeta } from '../editor/edit-stack/types'
+import type { EditState, FrameFlag, FrameState, ImageMeta } from '../editor/edit-stack/types'
 import type { CustomPreset } from '../editor/presets/types'
 
 /**
@@ -11,7 +11,7 @@ import type { CustomPreset } from '../editor/presets/types'
  */
 
 const DB_NAME = '35mm'
-const DB_VERSION = 5
+const DB_VERSION = 6
 const STORE_EDITS = 'edits'
 const STORE_THUMBS = 'thumbs'
 const STORE_HANDLES = 'handles'
@@ -19,6 +19,7 @@ const STORE_PRESETS = 'presets'
 const STORE_DEVELOP = 'develop'
 const STORE_FRAME_PRESETS = 'framePresets'
 const STORE_SUBJECTS = 'subjects'
+const STORE_MARKS = 'marks'
 
 /** A frame the user saved. Plain JSON — no typed arrays, no blobs. */
 export interface StoredFramePreset {
@@ -154,6 +155,9 @@ function openDb(): Promise<IDBDatabase | null> {
         const store = db.createObjectStore(STORE_SUBJECTS, { keyPath: 'key' })
         store.createIndex('usedAt', 'usedAt')
       }
+      if (!db.objectStoreNames.contains(STORE_MARKS)) {
+        db.createObjectStore(STORE_MARKS, { keyPath: 'key' })
+      }
     }
 
     request.onsuccess = () => {
@@ -251,6 +255,38 @@ export async function clearRecents(): Promise<void> {
   await tx(STORE_THUMBS, 'readwrite', (s) => s.clear())
   await tx(STORE_HANDLES, 'readwrite', (s) => s.clear())
   await tx(STORE_DEVELOP, 'readwrite', (s) => s.clear())
+}
+
+/**
+ * Stars and flags, in a store of their own rather than beside the edits.
+ *
+ * A record in `edits` is what puts a photo in the recents grid and what
+ * "Clear" there wipes, and culling marks a hundred photos nobody has edited:
+ * filed with the edits they would flood the one and be lost to the other.
+ */
+export interface StoredMark {
+  key: string
+  rating?: number
+  flag?: FrameFlag
+  updatedAt: number
+}
+
+/** File a photo's marks, or forget the record once it carries none. */
+export async function saveMark(key: string, marks: { rating?: number; flag?: FrameFlag }): Promise<void> {
+  if (!marks.rating && !marks.flag) {
+    await tx(STORE_MARKS, 'readwrite', (s) => s.delete(key))
+    return
+  }
+  const record: StoredMark = { key, updatedAt: Date.now() }
+  if (marks.rating) record.rating = marks.rating
+  if (marks.flag) record.flag = marks.flag
+  await tx(STORE_MARKS, 'readwrite', (s) => s.put(record))
+}
+
+/** Every mark on file, by photo. A record is a few bytes, so all of them. */
+export async function loadMarks(): Promise<Map<string, StoredMark>> {
+  const all = await tx<StoredMark[]>(STORE_MARKS, 'readonly', (s) => s.getAll())
+  return new Map((all ?? []).map((m) => [m.key, m]))
 }
 
 /**

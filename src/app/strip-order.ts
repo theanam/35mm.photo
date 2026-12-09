@@ -6,7 +6,7 @@ import type { Frame } from '../editor/edit-stack/types'
  * a fact about any folder.
  */
 
-export type StripSort = 'name' | 'date' | 'edited'
+export type StripSort = 'name' | 'date' | 'edited' | 'rating'
 export type StripGroup = 'none' | 'camera' | 'lens' | 'day'
 
 export interface StripOrder {
@@ -19,7 +19,7 @@ export interface StripOrder {
 export const DEFAULT_ORDER: StripOrder = { sort: 'date', descending: true, group: 'none' }
 
 /** Which way each sort runs when first picked. A date means newest first. */
-export const SORT_STARTS_DESCENDING: Record<StripSort, boolean> = { name: false, date: true, edited: false }
+export const SORT_STARTS_DESCENDING: Record<StripSort, boolean> = { name: false, date: true, edited: false, rating: false }
 
 export function isDefaultOrder(order: StripOrder): boolean {
   return (
@@ -29,7 +29,7 @@ export function isDefaultOrder(order: StripOrder): boolean {
   )
 }
 
-export const SORT_LABEL: Record<StripSort, string> = { name: 'Name', date: 'Date', edited: 'Edited' }
+export const SORT_LABEL: Record<StripSort, string> = { name: 'Name', date: 'Date', edited: 'Edited', rating: 'Rating' }
 export const GROUP_LABEL: Record<StripGroup, string> = { none: 'None', camera: 'Camera', lens: 'Lens', day: 'Day' }
 
 export interface StripSection {
@@ -53,7 +53,20 @@ function compare(a: Frame, b: Frame, sort: StripSort): number {
       return frameDate(a) - frameDate(b) || byName.compare(a.meta.name, b.meta.name)
     case 'edited':
       return (b.editCount ?? 0) - (a.editCount ?? 0) || byName.compare(a.meta.name, b.meta.name)
+    // Best first, as with the edited ones: the point of sorting by stars is to
+    // see the keepers. Within a rating a pick outranks a reject.
+    case 'rating':
+      return (
+        (b.rating ?? 0) - (a.rating ?? 0) ||
+        flagRank(b) - flagRank(a) ||
+        frameDate(a) - frameDate(b) ||
+        byName.compare(a.meta.name, b.meta.name)
+      )
   }
+}
+
+function flagRank(frame: Frame): number {
+  return frame.flag === 'pick' ? 1 : frame.flag === 'reject' ? -1 : 0
 }
 
 const UNKNOWN = '—'
