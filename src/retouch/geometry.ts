@@ -88,6 +88,26 @@ function lensSource(u: number, v: number, lens: LensUniforms, picture: Picture):
   return [0.5 + (hx * k) / nx, 0.5 + (hy * k) / ny]
 }
 
+/**
+ * The same mapping as `drawnToContent`, written for the upright frame alone:
+ * what the mask shaders do (`maskContentUv` in mask.glsl.ts) to read a subject
+ * map or the blur brush's coverage. It needs no orientation, because the model
+ * is radial about the centre and measured in half the shorter side — a turn or
+ * a flip changes only which axis is the long one. Kept here, beside the
+ * version it must agree with, so a test can hold the two together.
+ */
+export function uprightLensSource(u: number, v: number, lens: LensUniforms, aspect: number): [number, number] {
+  if (isIdentity(lens)) return [u, v]
+  const nx = (aspect >= 1 ? aspect : 1) * 2
+  const ny = (aspect >= 1 ? 1 : 1 / aspect) * 2
+  const hx = ((u - 0.5) * nx) / lens.zoom
+  const hy = ((v - 0.5) * ny) / lens.zoom
+  const r = Math.hypot(hx, hy)
+  const [k1, k2, k3, k4] = lens.distK
+  const k = 1 + r * (k1 + r * (k2 + r * (k3 + r * k4)))
+  return [0.5 + (hx * k) / nx, 0.5 + (hy * k) / ny]
+}
+
 /** The picture as drawn → the content the pixel there shows, both upright uv. */
 export function drawnToContent(
   u: number,

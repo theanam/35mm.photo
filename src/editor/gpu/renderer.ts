@@ -399,8 +399,9 @@ export class Renderer {
    *
    * Uploaded here rather than derived here: finding a subject is a model in a
    * worker (see `subject/detect.ts`), and the render graph only ever samples
-   * the answer. The maps arrive square, in stretched upright uv, which is the
-   * space `maskUv` hands the shader, so no further mapping is needed.
+   * the answer. The maps arrive square, in stretched upright uv of the picture
+   * as shot; the shader reads them through `maskContentUv`, which undoes the
+   * lens correction the picture is drawn with.
    */
   /** The lens correction in force; see `lens/uniforms.ts`. */
   private lens: LensUniforms = IDENTITY_LENS
@@ -682,6 +683,10 @@ export class Renderer {
     // The *upright* aspect, not the displayed one: a mask is anchored to the
     // picture, so a quarter turn must not reshape it.
     u.f('uMaskAspect', (this.uprightWidth || 1) / (this.uprightHeight || 1))
+    // The lens model, for the maps: they were made from the pixels as shot,
+    // and the picture is drawn with the correction on.
+    u.v4('uMaskLensK', ...this.lens.distK)
+    u.f('uMaskLensZoom', this.lens.zoom)
     if (packed.count === 0) return
 
     // Unit 5: the detail pass already holds 0–4, and 7 is the scratch unit the

@@ -9,9 +9,15 @@
  * Masks are evaluated in *upright image* uv, which is why `uMaskTransform` is
  * here rather than a varying: the intermediate passes draw a plain quad and
  * have no geometry of their own, so each one maps its output position back to
- * the picture itself. Lens distortion is not undone in that mapping. It shifts
- * a sample by a pixel or two at the very edge of the frame, which is orders of
- * magnitude below the softest edge a mask can have.
+ * the picture itself.
+ *
+ * A shape drawn on the picture — a radial, a gradient — lives in that space
+ * and needs nothing more. A *map* does not: the subject's coverage, and the
+ * blur brush's, were made from the pixels as the camera wrote them, and the
+ * lens correction moves those pixels before they are drawn. With a profile on
+ * a wide lens that is tens of pixels away from the centre, enough to leave a
+ * subject's mask standing beside the subject. So a map is read through
+ * `maskContentUv`, which is the colour pass's own lens model.
  */
 export const GLSL_MASK = /* glsl */ `
 const int MAX_MASKS = 8;
@@ -19,6 +25,11 @@ const int MAX_MASKS = 8;
 uniform int   uMaskCount;
 uniform mat3  uMaskTransform;  // output uv (y-down) → upright image uv
 uniform float uMaskAspect;     // upright width ÷ height
+// The lens correction the colour pass drew the picture with (see
+// lens/uniforms.ts): Rd/Ru = 1 + k.x r + k.y r² + k.z r³ + k.w r⁴, on radii
+// divided by the zoom first.
+uniform vec4  uMaskLensK;
+uniform float uMaskLensZoom;
 
 // 0 radial, 1 linear, 2 luminance, 3 colour, 4 subject.
 uniform int  uMaskKind[MAX_MASKS];
@@ -35,9 +46,10 @@ uniform int  uMaskWithin[MAX_MASKS];
  * Coverage maps for subject masks, four to a texture — one per channel, which
  * is as many as anyone has reason to put on one photograph.
  *
- * Stored in upright image uv, the same space maskUv returns, so the map stays
- * on the thing it was found on when the crop or the straighten moves underneath
- * it. Sampled with LINEAR: the map is smaller than the frame, and the detail in
+ * Stored in upright uv of the picture's content, so the map stays on the thing
+ * it was found on when the crop or the straighten moves underneath it; read
+ * through maskContentUv, which is where the lens correction took that content
+ * from. Sampled with LINEAR: the map is smaller than the frame, and the detail in
  * its edges came from the refinement that produced it, not from its resolution.
  */
 uniform sampler2D uSubject;
@@ -50,6 +62,21 @@ uniform sampler2D uSubject;
 vec2 maskUv(vec2 uv) {
   vec3 h = uMaskTransform * vec3(uv.x, 1.0 - uv.y, 1.0);
   return h.xy / h.z;
+}
+
+/**
+ * The content the picture shows at upright uv \`p\`: \`lensSource\` from the
+ * colour pass, written for the upright frame. The model is radial about the
+ * centre and its unit is half the shorter side, so a quarter turn or a flip
+ * changes nothing but which axis is the long one — which the aspect says.
+ */
+vec2 maskContentUv(vec2 p) {
+  if (uMaskLensZoom == 1.0 && uMaskLensK == vec4(0.0)) return p;
+  vec2 norm = (uMaskAspect >= 1.0 ? vec2(uMaskAspect, 1.0) : vec2(1.0, 1.0 / uMaskAspect)) * 2.0;
+  vec2 h = (p - 0.5) * norm / uMaskLensZoom;
+  float r = length(h);
+  float k = 1.0 + r * (uMaskLensK.x + r * (uMaskLensK.y + r * (uMaskLensK.z + r * uMaskLensK.w)));
+  return 0.5 + h * k / norm;
 }
 
 float maskOwnWeight(int index, vec2 p, vec3 c) {
@@ -91,7 +118,7 @@ float maskOwnWeight(int index, vec2 p, vec3 c) {
     // than 1.0 and the adjustment leaks onto everything. These two ends drive
     // it back to the full range, and feather is what sets how far apart they
     // are: wide is a gentle hand-off, narrow is nearly a cutout.
-    float a = texture(uSubject, clamp(p, 0.0, 1.0))[int(g.x)];
+    float a = texture(uSubject, clamp(maskContentUv(p), 0.0, 1.0))[int(g.x)];
     w = smoothstep(g.y, g.z, a);
   } else {
     vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));

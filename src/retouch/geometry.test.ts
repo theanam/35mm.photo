@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { IDENTITY_LENS, type LensUniforms } from '../lens/uniforms'
-import { contentToDrawn, drawnToContent, offsetToUpright, strokeToStored } from './geometry'
+import { contentToDrawn, drawnToContent, offsetToUpright, strokeToStored, uprightLensSource } from './geometry'
 import type { RetouchStroke } from '../editor/edit-stack/types'
 
 const stroke = (patch: Partial<RetouchStroke> = {}): RetouchStroke => ({
@@ -55,5 +55,41 @@ describe('drawnToContent', () => {
     const back = contentToDrawn(content[0], content[1], barrel, picture)
     expect(back[0]).toBeCloseTo(0.05, 5)
     expect(back[1]).toBeCloseTo(0.08, 5)
+  })
+})
+
+describe("the mask shaders' lens mapping", () => {
+  const lens: LensUniforms = { ...IDENTITY_LENS, distK: [0.01, -0.08, 0.004, 0.01], zoom: 1.06 }
+  const spots: [number, number][] = [
+    [0.5, 0.5],
+    [0.1, 0.2],
+    [0.93, 0.07],
+    [0.3, 0.85],
+  ]
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8] as const)(
+    'reads a map where the picture was drawn from, at EXIF orientation %i',
+    (orientation) => {
+      // 600×400 as stored; turned on its side for orientations 5 to 8.
+      const turned = orientation >= 5
+      const picture = { orientation, storedWidth: 600, storedHeight: 400 }
+      const aspect = turned ? 400 / 600 : 600 / 400
+      for (const [u, v] of spots) {
+        const want = drawnToContent(u, v, lens, picture)
+        const got = uprightLensSource(u, v, lens, aspect)
+        expect(got[0]).toBeCloseTo(want[0], 9)
+        expect(got[1]).toBeCloseTo(want[1], 9)
+      }
+    },
+  )
+
+  it('moves a spot near the corner by far more than a mask edge can hide', () => {
+    const [u, v] = uprightLensSource(0.1, 0.2, lens, 1.5)
+    const pixels = Math.hypot((u - 0.1) * 6000, (v - 0.2) * 4000)
+    expect(pixels).toBeGreaterThan(40)
+  })
+
+  it('leaves the map alone with no correction on', () => {
+    expect(uprightLensSource(0.1, 0.2, IDENTITY_LENS, 1.5)).toEqual([0.1, 0.2])
   })
 })
