@@ -15,12 +15,20 @@ export interface WorkingState {
   restoring: { key: string } | null
   /** The denoising model at work, and on which photo. */
   denoiseRun: { frameId: string } | null
+  /** A retouch stroke being planned, or its pixels being healed. */
+  retouchPlanning?: boolean
+  retouchBusy?: boolean
   activeFrameId: string | null
+}
+
+/** The retouch brush has work in hand: finding a source, or healing from it. */
+export function retouchWorking(state: { retouchPlanning?: boolean; retouchBusy?: boolean }): boolean {
+  return Boolean(state.retouchPlanning || state.retouchBusy)
 }
 
 export function workingFrameId(state: WorkingState): string | null {
   // The denoise names its photo; everything else is about the open one.
   if (state.denoiseRun) return state.denoiseRun.frameId
-  if (state.loading || state.restoring) return state.activeFrameId
+  if (state.loading || state.restoring || retouchWorking(state)) return state.activeFrameId
   return null
 }

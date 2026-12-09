@@ -3323,7 +3323,34 @@ kbd {
 .retouch-overlay__cursor { pointer-events: none; }
 
 .retouch__spinner { width: 12px; height: 12px; border-width: 1.5px; }
-.button[data-busy] .retouch__size { color: transparent; }
+.retouch__working {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+/* The heal brush's light: see `Glow`. Screened over the picture, so it
+   brightens what is under it rather than painting it out. */
+.retouch-overlay__glow {
+  pointer-events: none;
+  mix-blend-mode: screen;
+  transition: opacity 260ms ease-out 80ms;
+}
+.retouch-overlay__glow[data-shimmer] { animation: retouch-breathe 1100ms ease-in-out infinite alternate; }
+/* The heal has landed: the light goes out over the mended spot. */
+.retouch-overlay__glow[data-leaving] { opacity: 0; animation: none; }
+@keyframes retouch-breathe {
+  from { opacity: 1; }
+  to { opacity: 0.7; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .retouch-overlay__glow[data-shimmer] { animation: none; }
+}
 .retouch__empty {
   margin: 0;
   padding: 28px 12px;

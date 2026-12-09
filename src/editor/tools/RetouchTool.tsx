@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Slider } from '../../app/ui/Slider'
 import { useEditor } from '../edit-stack/store'
-import { DEFAULT_STRENGTH, FILL_MODEL, isFillModelCached, onRetouchBusy } from '../../retouch/retouch'
+import { DEFAULT_STRENGTH, FILL_MODEL, isFillModelCached } from '../../retouch/retouch'
 import { IconCross, IconEye, IconEyeOff, IconSparkle } from '../../app/ui/icons'
 import { DEFAULT_BRUSH_SIZE, sizeToSlider, sliderToSize } from '../../retouch/brush'
 
@@ -28,8 +28,7 @@ export function RetouchTool() {
   const loadFillModel = useEditor((s) => s.loadFillModel)
   const setFillReady = useEditor((s) => s.setFillReady)
 
-  const [busy, setBusy] = useState(false)
-  useEffect(() => onRetouchBusy(setBusy), [])
+  const busy = useEditor((s) => s.retouchBusy)
 
   // An installed app fetches the model on its own (see `pwa/prefetch.ts`);
   // if it is already here, there is nothing to offer.
@@ -52,7 +51,12 @@ export function RetouchTool() {
         <section className="tool__group">
           <header className="tool__group-head">
             <span>Brush</span>
-            {(busy || planning) && <span className="spinner retouch__spinner" aria-label="Healing" />}
+            {(busy || planning) && (
+              <span className="retouch__working" role="status">
+                <span className="spinner retouch__spinner" aria-hidden />
+                {planning ? 'Finding a source…' : 'Healing…'}
+              </span>
+            )}
           </header>
           <div className="segmented">
             {(

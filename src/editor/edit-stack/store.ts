@@ -45,7 +45,7 @@ import {
   type RetouchStroke,
   type GradeZoneId,
 } from './types'
-import { DEFAULT_STRENGTH, planStroke, prepareFillModel } from '../../retouch/retouch'
+import { DEFAULT_STRENGTH, onRetouchBusy, planStroke, prepareFillModel } from '../../retouch/retouch'
 import { loadFillReady, loadSmartFill, saveSmartFill } from '../../retouch/preference'
 import { DEFAULT_BRUSH_SIZE } from '../../retouch/brush'
 import { MAX_PREVIEW_EDGE, decodeFile, makeThumbnail, previewBitmap } from '../../io/decode'
@@ -286,6 +286,12 @@ interface EditorState {
   fillReady: boolean
   /** True while a new stroke's source is being searched for. */
   retouchPlanning: boolean
+  /**
+   * The heal itself at work: the pixels being made for strokes already in the
+   * edit stack. Mirrored from `retouch.ts`, which counts the work, so the
+   * picture and the filmstrip can say so and not only the panel.
+   */
+  retouchBusy: boolean
   /** True while the fill model is downloading, after smart fill was switched on. */
   fillLoading: boolean
   /**
@@ -575,6 +581,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   retouchBrush: { size: DEFAULT_BRUSH_SIZE, feather: 50, mode: 'heal', strength: DEFAULT_STRENGTH },
   smartFill: loadSmartFill(),
   retouchPlanning: false,
+  retouchBusy: false,
   fillLoading: false,
   fillReady: loadFillReady(),
   maskMapsAt: 0,
@@ -2525,6 +2532,10 @@ let thumbWorker: Promise<void> | null = null
 export function setThumbnailOrder(ids: string[]) {
   thumbRank = new Map(ids.map((id, i) => [id, i]))
 }
+
+onRetouchBusy((busy) => {
+  if (useEditor.getState().retouchBusy !== busy) useEditor.setState({ retouchBusy: busy })
+})
 
 /** The ids in the strip as it is drawn now: filtered, sorted and grouped. */
 let stripOrder: string[] = []

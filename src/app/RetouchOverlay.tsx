@@ -1,10 +1,19 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor, useRenderEdits } from '../editor/edit-stack/store'
 import { applyMat3Point, buildUprightTransform, mat3Invert } from '../editor/gpu/transform'
 import type { RetouchStroke } from '../editor/edit-stack/types'
 import { storedSize } from '../lens/resolve'
 import type { LensUniforms } from '../lens/uniforms'
 import { contentToDrawn, drawnToContent, type Picture } from '../retouch/geometry'
+import { retouchWorking } from './working-frame'
+
+/**
+ * How long a finished stroke's outline waits for the heal to say it has
+ * started. Planning ends, the stroke joins the edit stack, and only on the
+ * next render does the heal begin: without the wait the outline would blink
+ * out between the two halves of one piece of work.
+ */
+const HANDOVER_MS = 380
 
 /** A new point is taken once the pointer has moved this share of the brush radius. */
 const POINT_SPACING = 0.25
@@ -54,6 +63,19 @@ export function RetouchOverlay({
     const m = meta ? buildUprightTransform(meta.width, meta.height, drawn.crop, drawn.perspective) : null
     return { toUpright: m, toOutput: m ? mat3Invert(m) : null }
   }, [meta, drawn.crop, drawn.perspective])
+
+  const working = useEditor(retouchWorking)
+  /**
+   * Strokes that have been drawn and are still being worked on. They stay on
+   * the picture, breathing, until the heal lands: the brush is lifted and for
+   * a second or more nothing else on the picture says anything is happening.
+   */
+  const [pending, setPending] = useState<{ points: number[]; size: number }[]>([])
+  useEffect(() => {
+    if (working || !pending.length) return
+    const timer = setTimeout(() => setPending([]), HANDOVER_MS)
+    return () => clearTimeout(timer)
+  }, [working, pending.length])
 
   const [cursor, setCursor] = useState<Point | null>(null)
   const [live, setLive] = useState<Point[] | null>(null)
@@ -181,8 +203,18 @@ export function RetouchOverlay({
       // The drawn stroke stays on screen until its committed twin replaces it
       // — the live blur too, so the hand-over is one frame with both, not one
       // frame with neither.
-      void addStroke({ points: points.flat(), size: brush.size, feather: brush.feather }).finally(() => {
+      const flat = points.flat()
+      // A heal is the only brush with a wait after it; a blend or a blur is
+      // on the picture as soon as it is in the edit stack.
+      const healing = brush.mode === 'heal' && flat.length >= 2
+      if (healing) {
+        // The working outline takes over from the drawn one in the same
+        // render, and the brush is free for the next spot straight away.
+        setPending((p) => [...p, { points: flat, size: brush.size }])
         setLive(null)
+      }
+      void addStroke({ points: flat, size: brush.size, feather: brush.feather }).finally(() => {
+        if (!healing) setLive(null)
         unpublish()
       })
     }
@@ -286,7 +318,22 @@ export function RetouchOverlay({
         )
       })()}
 
-      {live && (
+      {pending.map((stroke, i) => (
+        <Glow
+          key={i}
+          id={`retouch-pending-${i}`}
+          d={pathOf(stroke.points)}
+          radius={screenRadius([stroke.points[0], stroke.points[1]], stroke.size)}
+          shimmer
+          leaving={!working}
+        />
+      ))}
+
+      {live && brush.mode === 'heal' && (
+        <Glow id="retouch-live" d={pathOf(live.flat())} radius={screenRadius(live[0], brush.size)} />
+      )}
+
+      {live && brush.mode !== 'heal' && (
         <Outline
           id="retouch-live"
           d={pathOf(live.flat())}
@@ -317,6 +364,77 @@ export function RetouchOverlay({
         </>
       )}
     </svg>
+  )
+}
+
+/** One pass of the shimmer, in pixels along its diagonal. */
+const SHIMMER = 180
+
+/**
+ * A brushed area as light: what the heal brush paints with, and what it
+ * leaves on the picture while the heal is worked out.
+ *
+ * The same thing a phone's clean-up tool does. The area glows softly while
+ * it is painted; once the brush lifts, bands of light run through it until the
+ * healed pixels land, and then it fades. The wait is shown on the spot being
+ * waited for, as something happening to it rather than a spinner beside it.
+ */
+function Glow({
+  id,
+  d,
+  radius,
+  shimmer,
+  leaving,
+}: {
+  id: string
+  d: string
+  radius: number
+  shimmer?: boolean
+  leaving?: boolean
+}) {
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const soft = Math.max(1.5, Math.min(radius * 0.14, 7))
+  return (
+    <g className="retouch-overlay__glow" data-shimmer={shimmer || undefined} data-leaving={leaving || undefined}>
+      <defs>
+        {shimmer && (
+          <linearGradient
+            id={`${id}-light`}
+            gradientUnits="userSpaceOnUse"
+            x1={0}
+            y1={0}
+            x2={SHIMMER}
+            y2={SHIMMER * 0.45}
+            spreadMethod="repeat"
+          >
+            <stop offset="0" stopColor="#ffffff" stopOpacity="0.3" />
+            <stop offset="0.28" stopColor="#bcd9ff" stopOpacity="0.6" />
+            <stop offset="0.5" stopColor="#ffffff" stopOpacity="0.95" />
+            <stop offset="0.72" stopColor="#ffd0e8" stopOpacity="0.6" />
+            <stop offset="1" stopColor="#ffffff" stopOpacity="0.3" />
+            {!still && (
+              <animateTransform
+                attributeName="gradientTransform"
+                type="translate"
+                from="0 0"
+                to={`${SHIMMER} ${SHIMMER * 0.45}`}
+                dur="1.1s"
+                repeatCount="indefinite"
+              />
+            )}
+          </linearGradient>
+        )}
+      </defs>
+      <path
+        d={d}
+        className="retouch-overlay__cut"
+        stroke={shimmer ? `url(#${id}-light)` : 'rgba(255, 255, 255, 0.42)'}
+        strokeWidth={radius * 2}
+        // A CSS blur, not an SVG filter: a filter's region is measured from the
+        // path's own box, which for a dab or a level stroke has no height.
+        style={{ filter: `blur(${soft}px)` }}
+      />
+    </g>
   )
 }
 
