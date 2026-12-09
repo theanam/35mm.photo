@@ -1237,9 +1237,36 @@
 }
 .histogram__header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .histogram canvas { display: block; max-width: 100%; border-radius: var(--radius-sm); background: var(--bg-app); }
-.histogram__clip { font-family: var(--mono); font-size: 12px; color: var(--text-dim); display: flex; gap: 5px; }
-.histogram__clip [data-warn] { color: #d08a5a; }
-.histogram__clip-sep { color: var(--text-faint); }
+.histogram__clip { display: flex; gap: 4px; }
+/* Each reads how much has clipped and, pressed, shows where: Lightroom's two
+   corner triangles, with the number they stand for beside them. */
+.histogram__clip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.histogram__clip-toggle:hover { color: var(--text); border-color: var(--line); }
+.histogram__clip-toggle[data-warn] { color: #d08a5a; }
+.histogram__clip-mark {
+  width: 0;
+  height: 0;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  transform: translateY(2px);
+  opacity: 0.6;
+}
+/* On, each takes the colour it paints the photo with. */
+.histogram__clip-toggle[data-on] { border-color: var(--line-strong); background: var(--bg-app); color: var(--text); }
+.histogram__clip-toggle[data-on][data-kind='shadows'] .histogram__clip-mark { border-top-color: #3d6bff; opacity: 1; }
+.histogram__clip-toggle[data-on][data-kind='highlights'] .histogram__clip-mark { border-top-color: #ff3b30; opacity: 1; }
 
 /* ───────────────────────────── idle rail ───────────────────────────── */
 
@@ -3321,6 +3348,16 @@ kbd {
 }
 
 .retouch-overlay__cursor { pointer-events: none; }
+
+/* The mask brush: the whole picture takes the pointer, and the ring is the
+   brush — its reach, and inside that where it paints at full strength. */
+.brush-overlay__paint { fill: transparent; pointer-events: all; cursor: none; touch-action: none; }
+.brush-overlay__cursor { pointer-events: none; }
+.brush-overlay__reach { fill: none; stroke: #fff; stroke-width: 1.25; }
+.brush-overlay__reach--under { stroke: rgba(0, 0, 0, 0.55); stroke-width: 3; }
+.brush-overlay__core { fill: none; stroke: rgba(255, 255, 255, 0.7); stroke-width: 1; stroke-dasharray: 3 3; }
+.brush-overlay__sign { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)); }
+.brush-overlay__cursor[data-erase] .brush-overlay__reach:not(.brush-overlay__reach--under) { stroke-dasharray: 5 4; }
 
 .retouch__spinner { width: 12px; height: 12px; border-width: 1.5px; }
 .retouch__working {

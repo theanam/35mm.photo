@@ -85,6 +85,8 @@ import { guideTurns, loadCropGuide, saveCropGuide, type CropGuide } from './crop
 import * as db from '../../storage/indexeddb'
 import { tourSeen } from '../../app/tour/preference'
 import { applyMark, type MarkChange } from '../../app/marks'
+import { MASK_BRUSH_DEFAULTS, sanitizeBrushStrokes, type MaskBrush } from './brush-mask'
+import { loadClipWarning, saveClipWarning, type ClipWarning } from './clipping'
 
 export interface Toast {
   id: string
@@ -251,6 +253,8 @@ interface EditorState {
   sheetDragging: boolean
   /** Paint the selected mask over the picture while the tool is open. */
   maskOverlay: boolean
+  /** Clipped shadows and highlights painted on the picture; see `clipping.ts`. */
+  clipWarning: ClipWarning
   /** The retouch stroke the tool is editing. UI state, like `activeMaskId`. */
   activeRetouchId: string | null
   /**
@@ -432,12 +436,16 @@ interface EditorState {
   setDrawingHorizon: (on: boolean, axis?: 'horizon' | 'vertical') => void
   setSheetDragging: (on: boolean) => void
   setMaskOverlay: (on: boolean) => void
+  setClipWarning: (warning: ClipWarning) => void
   /** Commit a drawn stroke: find where it heals from, and whether it should fill. */
   addRetouchStroke: (stroke: Pick<RetouchStroke, 'points' | 'size' | 'feather'>) => Promise<void>
   updateRetouchStroke: (id: string, patch: Partial<RetouchStroke>, coalesceKey?: string) => void
   removeRetouchStroke: (id: string) => void
   selectRetouchStroke: (id: string | null) => void
   setRetouchBrush: (patch: Partial<EditorState['retouchBrush']>) => void
+  /** The mask brush in the hand: what the next painted stroke is made with. */
+  maskBrush: MaskBrush
+  setMaskBrush: (patch: Partial<MaskBrush>) => void
   setRetouchLive: (live: LiveStroke | null) => void
   setGrid: (patch: Partial<GridSettings>) => void
   setWbPicking: (on: boolean) => void
@@ -572,6 +580,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   levelAxis: 'horizon',
   sheetDragging: false,
   maskOverlay: true,
+  clipWarning: loadClipWarning(),
   activeRetouchId: null,
   retouchLive: null,
   grid: loadGrid(),
@@ -579,6 +588,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   autoLook: null,
   autoLookOn: loadAutoLookOn(),
   retouchBrush: { size: DEFAULT_BRUSH_SIZE, feather: 50, mode: 'heal', strength: DEFAULT_STRENGTH },
+  maskBrush: MASK_BRUSH_DEFAULTS,
   smartFill: loadSmartFill(),
   retouchPlanning: false,
   retouchBusy: false,
@@ -1813,6 +1823,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ activeRetouchId: id })
   },
 
+  setMaskBrush(patch) {
+    set({ maskBrush: { ...get().maskBrush, ...patch } })
+  },
+
   setRetouchBrush(patch) {
     set({ retouchBrush: { ...get().retouchBrush, ...patch } })
   },
@@ -1949,6 +1963,11 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   setMaskOverlay(on) {
     set({ maskOverlay: on })
+  },
+
+  setClipWarning(warning) {
+    set({ clipWarning: warning })
+    saveClipWarning(warning)
   },
 
   replaceEdits(edits, coalesceKey) {
@@ -2720,6 +2739,8 @@ function migrate(edits: Partial<EditState>): EditState {
       // zero, and absent is not a number: it would reach the uniform arrays as
       // NaN, and `hasMaskAdjust` would call an untouched mask adjusted.
       const filled = { ...mask, adjust: { ...neutralMaskAdjust(), ...mask.adjust } }
+      // Painted strokes from outside are checked like any other numbers.
+      if (filled.kind === 'brush') return { ...filled, strokes: sanitizeBrushStrokes(filled.strokes) }
       if (filled.kind !== 'subject') return filled
       // The edge controls arrived after the first subject masks were written.
       return {

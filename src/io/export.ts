@@ -11,6 +11,7 @@ import { attachExif } from './exif-write'
 import { ensureSubjectMaps } from '../subject/detect'
 import { retouchPatches } from '../retouch/retouch'
 import { blurCoverage } from '../retouch/coverage'
+import { brushMapsFor } from '../editor/edit-stack/brush-mask'
 import { fillEnabled } from '../retouch/preference'
 import { denoiseFrameKey } from '../denoise/inline'
 
@@ -246,6 +247,8 @@ export async function renderToBlob(
     } else {
       renderer.setSubjectMaps([])
     }
+    // Painted masks are drawn from their strokes, so there is nothing to wait for.
+    renderer.setBrushMaps(brushMapsFor(edits.masks, meta.width / meta.height))
 
     // The lens profile, likewise inside the render path: the export must draw
     // the geometry the viewport showed, and this is where it cannot be missed.

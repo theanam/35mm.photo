@@ -13,12 +13,18 @@ import {
   maskSummary,
   RANGE_MASK_DEFAULTS,
 } from '../edit-stack/masks'
-import { MAX_MASKS, type Mask, type MaskKind, type SubjectMask } from '../edit-stack/types'
+import { MAX_MASKS, type BrushMask, type Mask, type MaskKind, type SubjectMask } from '../edit-stack/types'
+import {
+  MASK_BRUSH_DEFAULTS,
+  isBrush,
+  maskBrushToSlider,
+  sliderToMaskBrush,
+} from '../edit-stack/brush-mask'
 import { cachedSubject, isModelCached } from '../../subject/detect'
 import { SUBJECT_EDGE_DEFAULTS } from '../../subject/refine'
 import { IconCross, IconEye, IconEyeOff, IconSparkle } from '../../app/ui/icons'
 
-const KINDS: MaskKind[] = ['radial', 'linear', 'luminance', 'colour', 'subject']
+const KINDS: MaskKind[] = ['brush', 'radial', 'linear', 'luminance', 'colour', 'subject']
 
 /**
  * Local adjustments. The list on the left is the mask stack; everything to the
@@ -113,8 +119,9 @@ export function MasksTool() {
           {!masks.length && (
             <p className="tool__hint">
               A mask decides <strong>where</strong> an adjustment lands. Radial and linear
-              are shapes you place on the picture; luminance and colour pick the picture out
-              by what is already in it; subject finds what the photograph is of.
+              are shapes you place on the picture; brush is wherever you paint; luminance and
+              colour pick the picture out by what is already in it; subject finds what the
+              photograph is of.
             </p>
           )}
         </section>
@@ -325,9 +332,12 @@ function ShapeGroup({ mask }: { mask: Mask }) {
         onChange={(v) => updateMask(mask.id, { amount: v }, `mask-amt-${mask.id}`)}
       />
 
-      {/* A linear mask's feather is the distance between its two handles, so
-          there is nothing here for a slider to do. */}
-      {!isLinear(mask) && (
+      {isBrush(mask) && <BrushControls mask={mask} />}
+
+      {/* A linear mask's feather is the distance between its two handles, and a
+          painted one's is the brush's, so there is nothing here for a slider
+          to do on either. */}
+      {!isLinear(mask) && !isBrush(mask) && (
         <Slider
           label="Feather"
           value={mask.feather}
@@ -406,8 +416,85 @@ function ShapeGroup({ mask }: { mask: Mask }) {
         </>
       )}
 
-      <p className="tool__hint">{maskKindHint(mask.kind)}.</p>
+      {!isBrush(mask) && <p className="tool__hint">{maskKindHint(mask.kind)}.</p>}
     </section>
+  )
+}
+
+/**
+ * The brush in the hand. These set what the *next* stroke is painted with —
+ * strokes already down keep the size and softness they were made with, which
+ * is what lets a soft pass and a hard edge live in one mask.
+ */
+function BrushControls({ mask }: { mask: BrushMask }) {
+  const brush = useEditor((s) => s.maskBrush)
+  const setBrush = useEditor((s) => s.setMaskBrush)
+  const updateMask = useEditor((s) => s.updateMask)
+
+  return (
+    <>
+      <div className="segmented" role="group" aria-label="Brush">
+        <button
+          className="segmented__item"
+          data-active={!brush.erase || undefined}
+          aria-pressed={!brush.erase}
+          onClick={() => setBrush({ erase: false })}
+          title="Add to the mask where you paint"
+        >
+          Paint
+        </button>
+        <button
+          className="segmented__item"
+          data-active={brush.erase || undefined}
+          aria-pressed={brush.erase}
+          onClick={() => setBrush({ erase: true })}
+          title="Take away from the mask where you paint"
+        >
+          Erase
+        </button>
+      </div>
+      <Slider
+        label="Size"
+        value={maskBrushToSlider(brush.size)}
+        min={0}
+        max={100}
+        step={0.5}
+        origin={0}
+        resetTo={maskBrushToSlider(MASK_BRUSH_DEFAULTS.size)}
+        format={() => `${(brush.size * 100).toFixed(brush.size < 0.01 ? 2 : 1)}%`}
+        onChange={(v) => setBrush({ size: sliderToMaskBrush(v) })}
+      />
+      <Slider
+        label="Feather"
+        value={brush.feather}
+        min={0}
+        max={100}
+        origin={0}
+        resetTo={MASK_BRUSH_DEFAULTS.feather}
+        onChange={(v) => setBrush({ feather: v })}
+      />
+      <Slider
+        label="Flow"
+        value={brush.flow}
+        min={1}
+        max={100}
+        origin={1}
+        resetTo={MASK_BRUSH_DEFAULTS.flow}
+        onChange={(v) => setBrush({ flow: v })}
+      />
+      <button
+        className="button button--full"
+        disabled={!mask.strokes.length}
+        onClick={() => updateMask(mask.id, { strokes: [] }, `mask-clear-${mask.id}`)}
+      >
+        Clear what is painted
+      </button>
+      <p className="tool__hint">
+        {mask.strokes.length
+          ? 'Hold ⌥ to turn the brush over for one stroke. [ and ] change its size.'
+          : 'Paint on the photo. Hold ⌥ to erase instead, and use [ and ] for size.'}
+      </p>
+    </>
   )
 }
 

@@ -1,6 +1,7 @@
 import { NEUTRAL_TEMPERATURE } from '../edit-stack/defaults'
 import { hasMaskDetail, hasMaskTone } from '../edit-stack/masks'
 import { MAX_MASKS, type Mask } from '../edit-stack/types'
+import { MAX_BRUSH_MASKS } from '../edit-stack/brush-mask'
 import { whiteBalanceGain } from './whitebalance'
 
 /** Kind ids, matching the branches in `mask.glsl`. */
@@ -10,6 +11,7 @@ const KIND: Record<Mask['kind'], number> = {
   luminance: 2,
   colour: 3,
   subject: 4,
+  brush: 5,
 }
 
 /**
@@ -74,7 +76,11 @@ export interface PackedMasks {
  * on a filter. Anything past `MAX_MASKS` is ignored here as well as refused at
  * the door, so a hand-edited sidecar cannot overrun the uniform arrays.
  */
-export function packMasks(masks: Mask[], subjectReady: boolean[] = []): PackedMasks {
+export function packMasks(
+  masks: Mask[],
+  subjectReady: boolean[] = [],
+  brushReady: boolean[] = [],
+): PackedMasks {
   const used = masks.slice(0, MAX_MASKS)
 
   const packed: PackedMasks = {
@@ -95,17 +101,25 @@ export function packMasks(masks: Mask[], subjectReady: boolean[] = []): PackedMa
   }
 
   let subjectChannel = 0
+  let brushChannel = 0
 
   used.forEach((mask, i) => {
     const g = i * 4
     // A subject mask past the fourth has no channel to read, so it is packed
     // as present-but-inert rather than aimed at another mask's coverage.
-    const overflow = mask.kind === 'subject' && subjectChannel >= MAX_SUBJECT_MASKS
+    const overflow =
+      (mask.kind === 'subject' && subjectChannel >= MAX_SUBJECT_MASKS) ||
+      (mask.kind === 'brush' && brushChannel >= MAX_BRUSH_MASKS)
     // A subject mask with no map to read has no idea where the subject is, and
     // reading nothing as "everywhere" — which an inverted one would — applies
     // the adjustment to the whole photo. Not reachable by any ordinary route,
     // so if it happens it is a fault upstream, and the safe answer is to do nothing.
-    const unmapped = mask.kind === 'subject' && !subjectReady[subjectChannel]
+    // A painted mask with nothing painted is the same case, and gets the same
+    // answer: inverted, it would otherwise be the whole photo before the brush
+    // had touched it.
+    const unmapped =
+      (mask.kind === 'subject' && !subjectReady[subjectChannel]) ||
+      (mask.kind === 'brush' && !brushReady[brushChannel])
     // Limited to a mask that is not there, or to one that is itself limited:
     // neither is something the editor produces, and guessing at either would
     // put the adjustment somewhere nobody asked for.
@@ -146,6 +160,10 @@ export function packMasks(masks: Mask[], subjectReady: boolean[] = []): PackedMa
         )
         break
       }
+      case 'brush':
+        // By order of appearance among brush masks, as `setBrushMaps` writes them.
+        packed.geom.set([brushChannel++, 0, 0, 0], g)
+        break
     }
 
     packed.shape[g + 1] = mask.feather / 100

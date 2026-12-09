@@ -9,6 +9,8 @@ import { effectiveCrop, frameLayout, outputSize } from '../editor/gpu/transform'
 import { getLut, peekLut } from '../editor/presets/lutCache'
 import { getLook } from '../editor/presets/catalogue'
 import { subjectMapsFor } from '../subject/detect'
+import { brushMapsFor, isBrush } from '../editor/edit-stack/brush-mask'
+import { BrushMaskOverlay } from './BrushMaskOverlay'
 import { HistogramClient } from '../editor/histogram'
 import { detectCapabilities } from '../editor/gpu/caps'
 import { CropOverlay } from './CropOverlay'
@@ -60,6 +62,12 @@ export function Viewport() {
   const smartFill = useEditor((s) => s.smartFill && s.fillReady)
   const activeMaskId = useEditor((s) => s.activeMaskId)
   const maskOverlay = useEditor((s) => s.maskOverlay)
+  const clipWarning = useEditor((s) => s.clipWarning)
+  /** The painted mask in hand, if that is what is selected: it takes the brush. */
+  const activeBrushMask = useEditor((s) => {
+    const m = s.activeMaskId ? s.edits.masks.find((x) => x.id === s.activeMaskId) : null
+    return m && isBrush(m) ? m : null
+  })
   const cropDragging = useEditor((s) => s.cropDragging)
   // The upscaled view stands in for the picture, except while a tool that
   // works on the picture as shot is open.
@@ -1020,6 +1028,9 @@ export function Viewport() {
     // the order the masks appear in, which is the order `packMasks` assigns
     // channels in — the two must not drift apart.
     renderer.setSubjectMaps(subjectMapsFor(renderEdits.masks, activeFrameId))
+    renderer.setBrushMaps(
+      brushMapsFor(renderEdits.masks, photo ? photo.meta.width / photo.meta.height : 1),
+    )
     renderer.setRetouchBlur(blurMap)
 
     const look = getLook(renderEdits.look.id)
@@ -1035,11 +1046,14 @@ export function Viewport() {
       look: peekLut(renderEdits.look.id) ? look : null,
       splitAt: splitCompare && !cropping ? splitAt : null,
       maskOverlay: overlay >= 0 ? overlay : null,
+      // Not while cropping: the crop shows the photo as shot, to be framed,
+      // and paint over it would be in the way of that.
+      clipWarning: cropping ? null : clipWarning,
     })
   }, [
     cssWidth, cssHeight, cssPhotoWidth, cssPhotoHeight, output.width,
     renderEdits, splitCompare, splitAt, cropping,
-    masking, maskOverlay, activeMaskId, activeFrameId, maskMapsAt, lensU, retouchAt, imageAt, blurMap,
+    masking, maskOverlay, clipWarning, activeMaskId, activeFrameId, maskMapsAt, lensU, retouchAt, imageAt, blurMap,
   ])
 
   useEffect(() => {
@@ -1212,6 +1226,9 @@ export function Viewport() {
 
           {cropping && <CropOverlay width={cssWidth} height={cssHeight} />}
           {masking && !cropping && <MaskOverlay width={cssWidth} height={cssHeight} />}
+          {masking && !cropping && activeBrushMask && (
+            <BrushMaskOverlay width={cssWidth} height={cssHeight} lens={lensU} mask={activeBrushMask} />
+          )}
           {retouching && !cropping && (
             <RetouchOverlay width={cssWidth} height={cssHeight} lens={lensU} />
           )}

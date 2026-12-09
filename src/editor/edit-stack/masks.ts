@@ -35,6 +35,7 @@ export const MASK_KIND_LABEL: Record<MaskKind, string> = {
   luminance: 'Luminance',
   colour: 'Colour',
   subject: 'Subject',
+  brush: 'Brush',
 }
 
 const MASK_KIND_HINT: Record<MaskKind, string> = {
@@ -43,6 +44,7 @@ const MASK_KIND_HINT: Record<MaskKind, string> = {
   luminance: 'wherever the picture sits in a band of brightness',
   colour: 'wherever the picture holds one range of hues',
   subject: 'whatever the picture is of, found for you',
+  brush: 'wherever you paint',
 }
 
 export function maskKindHint(kind: MaskKind): string {
@@ -99,6 +101,9 @@ export function createMask(kind: MaskKind, aspect: number, existing: Mask[] = []
       // and softening it further only undoes that work. `feather` instead sets
       // how hard the recovered alpha is driven to its ends — see `mask.glsl`.
       return { ...base, kind, feather: 50, model: DETECT_VERSION, ...SUBJECT_EDGE_DEFAULTS }
+    case 'brush':
+      // Nothing painted yet: it covers nothing until the brush touches down.
+      return { ...base, kind, strokes: [] }
   }
 }
 

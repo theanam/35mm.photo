@@ -9,6 +9,8 @@ type Mode = 'histogram' | 'parade'
 /** Live histogram and RGB parade (spec §4.2). */
 export function Histogram() {
   const histogram = useEditor((s) => s.histogram)
+  const clipWarning = useEditor((s) => s.clipWarning)
+  const setClipWarning = useEditor((s) => s.setClipWarning)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [mode, setMode] = useState<Mode>('histogram')
 
@@ -57,10 +59,35 @@ export function Histogram() {
             Parade
           </button>
         </div>
-        <div className="histogram__clip" title="Clipped shadows / highlights">
-          <span data-warn={clipLo > 0.005 || undefined}>{(clipLo * 100).toFixed(1)}%</span>
-          <span className="histogram__clip-sep">·</span>
-          <span data-warn={clipHi > 0.005 || undefined}>{(clipHi * 100).toFixed(1)}%</span>
+        {/* Lightroom's two corner markers: each says how much has clipped and,
+            pressed, shows where on the picture. J does both at once. */}
+        <div className="histogram__clip" role="group" aria-label="Clipping">
+          <button
+            className="histogram__clip-toggle"
+            data-kind="shadows"
+            data-warn={clipLo > 0.005 || undefined}
+            data-on={clipWarning.shadows || undefined}
+            aria-pressed={clipWarning.shadows}
+            onClick={() => setClipWarning({ ...clipWarning, shadows: !clipWarning.shadows })}
+            title={`${clipWarning.shadows ? 'Hide' : 'Show'} clipped shadows on the photo, in blue (J shows both)`}
+            aria-label="Show clipped shadows on the photo"
+          >
+            <span className="histogram__clip-mark" aria-hidden />
+            {(clipLo * 100).toFixed(1)}%
+          </button>
+          <button
+            className="histogram__clip-toggle"
+            data-kind="highlights"
+            data-warn={clipHi > 0.005 || undefined}
+            data-on={clipWarning.highlights || undefined}
+            aria-pressed={clipWarning.highlights}
+            onClick={() => setClipWarning({ ...clipWarning, highlights: !clipWarning.highlights })}
+            title={`${clipWarning.highlights ? 'Hide' : 'Show'} clipped highlights on the photo, in red (J shows both)`}
+            aria-label="Show clipped highlights on the photo"
+          >
+            {(clipHi * 100).toFixed(1)}%
+            <span className="histogram__clip-mark" aria-hidden />
+          </button>
         </div>
       </header>
       <canvas ref={canvasRef} style={{ width: W, height: H }} aria-label="Histogram" />

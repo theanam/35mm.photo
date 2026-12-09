@@ -31,11 +31,12 @@ uniform float uMaskAspect;     // upright width ÷ height
 uniform vec4  uMaskLensK;
 uniform float uMaskLensZoom;
 
-// 0 radial, 1 linear, 2 luminance, 3 colour, 4 subject.
+// 0 radial, 1 linear, 2 luminance, 3 colour, 4 subject, 5 brush.
 uniform int  uMaskKind[MAX_MASKS];
 // radial: centre.xy, radii.zw | linear: from.xy, to.zw
 // luminance: lo, hi | colour: hue (turns), half-width (turns)
 // subject: channel of uSubject (0..3), then the two ends of the alpha remap
+// brush: channel of uBrush (0..3)
 uniform vec4 uMaskGeom[MAX_MASKS];
 
 // angle (radians), feather 0..1, invert 0/1, amount 0..1
@@ -53,6 +54,12 @@ uniform int  uMaskWithin[MAX_MASKS];
  * its edges came from the refinement that produced it, not from its resolution.
  */
 uniform sampler2D uSubject;
+/**
+ * Coverage of the painted masks, four to a texture likewise, and likewise in
+ * upright uv of the picture's content. Drawn from the strokes, which are what
+ * the edit stores; the softness of an edge is the brush's, painted in.
+ */
+uniform sampler2D uBrush;
 
 /**
  * Where this fragment sits on the picture. The intermediate passes interpolate
@@ -120,6 +127,8 @@ float maskOwnWeight(int index, vec2 p, vec3 c) {
     // are: wide is a gentle hand-off, narrow is nearly a cutout.
     float a = texture(uSubject, clamp(maskContentUv(p), 0.0, 1.0))[int(g.x)];
     w = smoothstep(g.y, g.z, a);
+  } else if (kind == 5) {
+    w = texture(uBrush, clamp(maskContentUv(p), 0.0, 1.0))[int(g.x)];
   } else {
     vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
     float d = abs(hsv.x - g.x);

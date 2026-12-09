@@ -6,6 +6,8 @@ import { stepBrush } from '../retouch/brush'
 import { displaySize } from '../editor/gpu/transform'
 import { nudgeCrop, swapOrientation, toggleAspectLock } from '../editor/edit-stack/crop-drag'
 import { nextGuide } from '../editor/edit-stack/crop-guides'
+import { isBrush, stepMaskBrush } from '../editor/edit-stack/brush-mask'
+import { toggleClipWarning } from '../editor/edit-stack/clipping'
 import { markForKey, markTargets, nextInStrip, stepInStrip } from './marks'
 
 /**
@@ -74,6 +76,15 @@ export function useKeyboard() {
 
       // The retouch brush borrows the bracket keys for its size, as every
       // brush does, and Delete for the spot it has selected.
+      // So does the mask brush, while a painted mask is the one selected.
+      if (s.activeTool === 'masks' && (event.key === '[' || event.key === ']')) {
+        const active = s.edits.masks.find((m) => m.id === s.activeMaskId)
+        if (active && isBrush(active)) {
+          event.preventDefault()
+          s.setMaskBrush({ size: stepMaskBrush(s.maskBrush.size, event.key === ']' ? 1 : -1) })
+          return
+        }
+      }
       if (s.activeTool === 'retouch') {
         if (event.key === '[' || event.key === ']') {
           event.preventDefault()
@@ -165,6 +176,11 @@ export function useKeyboard() {
         case 'Escape':
           // The open tool owns Escape while it is open.
           if (s.exportOpen) s.setExportOpen(false)
+          break
+        case 'j':
+        case 'J':
+          // Lightroom's key: show where the shadows and highlights clip.
+          s.setClipWarning(toggleClipWarning(s.clipWarning))
           break
         case 'f':
         case 'F':

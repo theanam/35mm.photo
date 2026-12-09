@@ -31,6 +31,7 @@ import { IDENTITY_LENS, type LensUniforms } from '../../lens/uniforms'
 import { whiteBalanceGain } from './whitebalance'
 import type { RetouchPatch } from '../../retouch/retouch'
 import type { BlurMap } from '../../retouch/coverage'
+import { MAX_BRUSH_MASKS, type BrushMap } from '../edit-stack/brush-mask'
 import type { Region } from '../../upscale/region'
 
 /**
@@ -49,6 +50,9 @@ const SOFT_NEAR_UNIT = 8
 
 /** Where the blur brush's coverage is bound for the detail pass. */
 const RETOUCH_BLUR_UNIT = 9
+
+/** Where the painted masks' coverage is bound, for every pass that reads masks. */
+const BRUSH_UNIT = 10
 
 /**
  * Short edge, in pixels, of the reduced copy a mask's blur is computed at.
@@ -78,6 +82,11 @@ export interface RenderOptions {
    * see where it falls. Nothing else about the render changes.
    */
   maskOverlay?: number | null
+  /**
+   * Paint clipped shadows and highlights over the picture. A way of looking,
+   * for the viewport alone: a readback or an export never asks for it.
+   */
+  clipWarning?: { shadows: boolean; highlights: boolean } | null
   /**
    * Where the picture sits inside its mat, when there is one.
    *
@@ -143,6 +152,10 @@ export class Renderer {
   private subjectTexture: WebGLTexture | null = null
   /** Per subject channel: is there a map in the texture to read? */
   private subjectReady: boolean[] = []
+  /** The painted masks' coverage, and the maps it was made from, so a redraw skips the upload. */
+  private brushTexture: WebGLTexture | null = null
+  private brushReady: boolean[] = []
+  private brushMaps: (BrushMap | null)[] = []
   /**
    * The source with the retouch strokes healed into it, or null when there are
    * none. A copy rather than an edit of `imageTexture`, because the before view
@@ -451,6 +464,50 @@ export class Renderer {
   }
 
   /**
+   * Coverage for the painted masks, one to a channel, in the order they appear
+   * among the masks. The maps are kept by whoever draws them (`brush-mask.ts`),
+   * so the same ones coming back means nothing to upload.
+   */
+  setBrushMaps(maps: (BrushMap | null)[]) {
+    const gl = this.gl
+    const live = maps.slice(0, MAX_BRUSH_MASKS)
+    if (
+      this.brushTexture &&
+      live.length === this.brushMaps.length &&
+      live.every((m, i) => m === this.brushMaps[i])
+    ) {
+      return
+    }
+    this.brushMaps = live
+    this.brushReady = live.map((m) => m !== null)
+    const first = live.find((m) => m)
+
+    if (!first) {
+      if (this.brushTexture) gl.deleteTexture(this.brushTexture)
+      this.brushTexture = null
+      return
+    }
+
+    const { width, height } = first
+    const rgba = new Uint8Array(width * height * 4)
+    live.forEach((map, channel) => {
+      if (!map || map.width !== width || map.height !== height) return
+      const { data } = map
+      for (let i = 0, o = channel; i < data.length; i++, o += 4) rgba[o] = data[i]
+    })
+
+    if (!this.brushTexture) this.brushTexture = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT)
+    gl.bindTexture(gl.TEXTURE_2D, this.brushTexture)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  }
+
+  /**
    * Heal the retouch strokes into a copy of the source.
    *
    * Handed patches rather than strokes: finding the source of a heal and
@@ -695,6 +752,8 @@ export class Renderer {
     // undefined behaviour in some drivers rather than simply unused.
     this.bindTexture(SUBJECT_UNIT, this.gl.TEXTURE_2D, this.subjectTexture)
     u.i('uSubject', SUBJECT_UNIT)
+    this.bindTexture(BRUSH_UNIT, this.gl.TEXTURE_2D, this.brushTexture)
+    u.i('uBrush', BRUSH_UNIT)
 
     u.iv('uMaskKind', packed.kind)
     u.v4v('uMaskGeom', packed.geom)
@@ -944,6 +1003,8 @@ export class Renderer {
     // so an out-of-date selection simply shows nothing.
     const shown = overlay != null && overlay >= 0 && overlay < packed.count ? overlay : -1
     this.finishU.i('uMaskOverlay', shown)
+    this.finishU.i('uClipShadows', this.clipWarning?.shadows ? 1 : 0)
+    this.finishU.i('uClipHighlights', this.clipWarning?.highlights ? 1 : 0)
     if (shown >= 0) this.setMaskUniforms(this.finishU, packed, edits)
     else this.finishU.i('uMaskCount', 0)
 
@@ -1010,7 +1071,7 @@ export class Renderer {
     overlay: number | null = null,
     layout?: FrameLayout | null,
   ) {
-    const packed = packMasks(edits.masks, this.subjectReady)
+    const packed = packMasks(edits.masks, this.subjectReady, this.brushReady)
     const framed = layout?.framed
       ? layout
       : { photo: { width, height }, width, height, inset: { top: 0, right: 0, bottom: 0, left: 0 }, framed: false }
@@ -1064,7 +1125,28 @@ export class Renderer {
 
     const { edits, look, splitAt, beforeOnly, maskOverlay, frame } = options
     const original = originalEdits(edits)
+    this.clipWarning = options.clipWarning ?? null
+    try {
+      this.renderOnScreen(width, height, edits, original, look, splitAt, beforeOnly, maskOverlay, frame)
+    } finally {
+      // Never left on for whatever renders next: a readback, an export.
+      this.clipWarning = null
+    }
+  }
 
+  private clipWarning: { shadows: boolean; highlights: boolean } | null = null
+
+  private renderOnScreen(
+    width: number,
+    height: number,
+    edits: EditState,
+    original: EditState,
+    look: LookConfig | null,
+    splitAt: RenderOptions['splitAt'],
+    beforeOnly: RenderOptions['beforeOnly'],
+    maskOverlay: RenderOptions['maskOverlay'],
+    frame: RenderOptions['frame'],
+  ) {
     if (beforeOnly) {
       this.renderingBefore = true
       try {
@@ -1168,6 +1250,7 @@ export class Renderer {
     if (this.imageTexture) gl.deleteTexture(this.imageTexture)
     if (this.beforeTexture) gl.deleteTexture(this.beforeTexture)
     if (this.lutTexture) gl.deleteTexture(this.lutTexture)
+    if (this.brushTexture) gl.deleteTexture(this.brushTexture)
     if (this.subjectTexture) gl.deleteTexture(this.subjectTexture)
     if (this.retouchTexture) gl.deleteTexture(this.retouchTexture)
     if (this.retouchBlurTexture) gl.deleteTexture(this.retouchBlurTexture)

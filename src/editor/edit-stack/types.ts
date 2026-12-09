@@ -338,7 +338,37 @@ export interface SubjectMask extends MaskCommon {
   shift: number
 }
 
-export type Mask = RadialMask | LinearMask | LuminanceMask | ColourMask | SubjectMask
+/** One pass of the mask brush. */
+export interface BrushStroke {
+  /**
+   * The centre of the brush, in upright uv, as flat x, y pairs — one pair for
+   * a dab. On the picture's content, as a retouch stroke's are: the lens
+   * correction is undone before they are stored.
+   */
+  points: number[]
+  /** Brush radius as a fraction of the upright picture's shorter edge. */
+  size: number
+  /** How much of the radius fades out, 0..100. */
+  feather: number
+  /** How much this pass lays down, 1..100. */
+  flow: number
+  /** Takes coverage away instead of adding it. */
+  erase?: boolean
+}
+
+/**
+ * A mask painted by hand. Like the subject's, its coverage is a map and not a
+ * formula — but the map is drawn from these strokes, which are all that is
+ * stored. See `brush-mask.ts`.
+ *
+ * `feather` is not used: each stroke carries the softness it was painted with.
+ */
+export interface BrushMask extends MaskCommon {
+  kind: 'brush'
+  strokes: BrushStroke[]
+}
+
+export type Mask = RadialMask | LinearMask | LuminanceMask | ColourMask | SubjectMask | BrushMask
 
 export type MaskKind = Mask['kind']
 

@@ -125,6 +125,10 @@ export function AboutDialog() {
                 Lightroom; hold <kbd>⇧</kbd> to move on to the next photo.
               </li>
               <li>
+                <kbd>J</kbd> shows where the photo clips: blown highlights in red, blocked shadows
+                in blue.
+              </li>
+              <li>
                 Drop a <code>.cube</code>, <code>.xmp</code> or <code>.lrtemplate</code> to add
                 your own looks and presets.
               </li>

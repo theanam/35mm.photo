@@ -6,7 +6,7 @@ import { GLSL_MASK } from './mask.glsl'
  * rather than sampled from a texture so its size tracks the look and the export
  * resolution without a second asset to ship.
  *
- * The mask overlay is painted here, after everything else, because it is not
+ * The clipping warning and the mask overlay are painted here, after everything else, because it is not
  * part of the picture: it is an answer to "where is this mask?", and it should
  * show exactly the weight the render used — not that weight sharpened, grained
  * and vignetted on its way to the screen.
@@ -31,6 +31,9 @@ uniform float uVignette;     // -1..1
 uniform float uSeed;
 /** Index of the mask to paint over the picture, or −1 for none. */
 uniform int   uMaskOverlay;
+/** The clipping warning: paint blocked shadows blue, blown highlights red. */
+uniform int   uClipShadows;
+uniform int   uClipHighlights;
 
 ${GLSL_COMMON}
 ${GLSL_MASK}
@@ -116,6 +119,16 @@ void main() {
   }
 
   c = clamp(c, 0.0, 1.0);
+
+  // The clipping warning, on the finished picture: what is painted is what
+  // would be written, grain and vignette included. Decided on the value before
+  // it becomes a byte, so the thresholds are the half-steps beside 0 and 255,
+  // and on the terms the histogram counts by — a shadow when every channel is
+  // gone, a highlight when any one is. Not where the render has no picture.
+  if (src.a > 0.0) {
+    if (uClipHighlights == 1 && max(c.r, max(c.g, c.b)) >= 254.5 / 255.0) c = vec3(1.0, 0.08, 0.06);
+    else if (uClipShadows == 1 && max(c.r, max(c.g, c.b)) < 0.5 / 255.0) c = vec3(0.1, 0.32, 1.0);
+  }
 
   if (uMaskOverlay >= 0) {
     // Safelight red, the one hue the interface never uses for anything else.
