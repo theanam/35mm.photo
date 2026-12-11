@@ -991,7 +991,18 @@
   touch-action: none;
 }
 
+/* A line of a linear mask, to be taken hold of: far wider than the line drawn. */
+.mask-overlay__slide {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: grab;
+  touch-action: none;
+}
+
 .viewport__stage[data-pannable] .mask-overlay__fill,
+.viewport__stage[data-pannable] .mask-overlay__slide,
 .viewport__stage[data-pannable] .mask-overlay__grab { cursor: inherit; }
 
 .tool__columns--masks { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }

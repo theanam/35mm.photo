@@ -249,7 +249,9 @@ export function MasksTool() {
 
       {mask && (isRadial(mask) || isLinear(mask)) && (
         <p className="tool__hint">
-          Drag the shape on the photo to move it{isRadial(mask) ? ', or its handles to resize' : ''}.
+          {isRadial(mask)
+            ? 'Drag the shape on the photo to move it, or its handles to resize.'
+            : 'Drag either line to move where the gradient starts or stops, an end dot to turn it (⇧ snaps to 15°), or the middle to move it all.'}
           The mask is anchored to the picture, so cropping or straightening afterwards carries it
           along.
           {photo && (

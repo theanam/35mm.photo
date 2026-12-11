@@ -1,4 +1,4 @@
-import { snapLinearEnd } from '../editor/edit-stack/mask-drag'
+import { slideLinearEnd, snapLinearEndOnScreen } from '../editor/edit-stack/mask-drag'
 import { useMemo, useRef } from 'react'
 import { useEditor, useRenderEdits } from '../editor/edit-stack/store'
 import { applyMat3Point, buildUprightTransform, mat3Invert } from '../editor/gpu/transform'
@@ -10,7 +10,13 @@ const OUTLINE_STEPS = 96
 /** Half-length of the drawn gradient lines, in image heights. */
 const LINE_REACH = 2.5
 
-type Handle = 'move' | 'rx' | 'ry' | 'from' | 'to'
+type Handle = 'move' | 'rx' | 'ry' | 'from' | 'to' | 'fromLine' | 'toLine'
+
+/** Snapping is done on the picture as shown, so it needs the way there and back. */
+interface ScreenMap {
+  toScreen: (u: number, v: number) => [number, number]
+  toUpright: (x: number, y: number) => [number, number]
+}
 
 /**
  * The shape of the selected mask, drawn over the photo and draggable.
@@ -98,7 +104,13 @@ export function MaskOverlay({ width, height }: { width: number; height: number }
       const drag = dragRef.current
       if (!drag) return
       const to = pointerToUpright(e, rectNow())
-      const patch = resolve(drag.handle, drag.mask, drag.from, to, aspect, { snap: e.shiftKey })
+      const patch = resolve(drag.handle, drag.mask, drag.from, to, aspect, {
+        snap: e.shiftKey,
+        screen: {
+          toScreen: project,
+          toUpright: (x, y) => applyMat3Point(toUpright, x / width, y / height),
+        },
+      })
       if (patch) updateMask(drag.mask.id, patch, `mask-drag-${drag.mask.id}`)
     }
     // A touch can end with `pointercancel` or a lost capture rather than
@@ -196,6 +208,10 @@ function LinearShape({ mask, aspect, project, path, onDrag }: ShapeProps<LinearM
     <>
       <path className="mask-overlay__line" d={band(mask.x1, mask.y1)} />
       <path className="mask-overlay__line mask-overlay__line--soft" d={band(mask.x2, mask.y2)} />
+      {/* The two lines are where the gradient starts and stops, and each can
+          be dragged to move that stop without turning the gradient. */}
+      <path className="mask-overlay__slide" d={band(mask.x1, mask.y1)} onPointerDown={onDrag('fromLine')} />
+      <path className="mask-overlay__slide" d={band(mask.x2, mask.y2)} onPointerDown={onDrag('toLine')} />
       <path className="mask-overlay__line mask-overlay__line--axis" d={path([from, to])} />
 
       <circle
@@ -260,7 +276,7 @@ function resolve(
   from: [number, number],
   to: [number, number],
   aspect: number,
-  options: { snap?: boolean } = {},
+  options: { snap?: boolean; screen?: ScreenMap } = {},
 ): Partial<Mask> | null {
   const dx = to[0] - from[0]
   const dy = to[1] - from[1]
@@ -299,12 +315,25 @@ function resolve(
     // angle from the other end — level, upright, diagonal and the steps between.
     if (handle === 'from') {
       let end: [number, number] = [mask.x1 + dx, mask.y1 + dy]
-      if (options.snap) end = snapLinearEnd([mask.x2, mask.y2], end, aspect)
+      if (options.snap && options.screen) {
+        end = snapLinearEndOnScreen([mask.x2, mask.y2], end, options.screen.toScreen, options.screen.toUpright)
+      }
       return { x1: clampPos(end[0]), y1: clampPos(end[1]) }
     }
     if (handle === 'to') {
       let end: [number, number] = [mask.x2 + dx, mask.y2 + dy]
-      if (options.snap) end = snapLinearEnd([mask.x1, mask.y1], end, aspect)
+      if (options.snap && options.screen) {
+        end = snapLinearEndOnScreen([mask.x1, mask.y1], end, options.screen.toScreen, options.screen.toUpright)
+      }
+      return { x2: clampPos(end[0]), y2: clampPos(end[1]) }
+    }
+    // A line dragged: that stop moves along the gradient, which keeps its angle.
+    if (handle === 'fromLine') {
+      const end = slideLinearEnd([mask.x1, mask.y1], [mask.x2, mask.y2], [dx, dy], aspect)
+      return { x1: clampPos(end[0]), y1: clampPos(end[1]) }
+    }
+    if (handle === 'toLine') {
+      const end = slideLinearEnd([mask.x2, mask.y2], [mask.x1, mask.y1], [dx, dy], aspect)
       return { x2: clampPos(end[0]), y2: clampPos(end[1]) }
     }
   }
